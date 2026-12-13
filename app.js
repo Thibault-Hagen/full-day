@@ -1,0 +1,1801 @@
+/* Full Day: check off tasks, earn points, reach your goal for a full day.
+   Everything is saved in this browser's localStorage. There is no server. */
+(() => {
+  'use strict';
+
+  const APP_VERSION = '1.0.0';
+  const STORE_KEY = 'fullday:v1';
+  const RING_R = 104;
+  const RING_C = 2 * Math.PI * RING_R;
+  const MAX_PTS = 100;
+  const MINUS = '\u2212';
+  const WD_LETTER = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+  const WD_ABBR = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const WD_NAME = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  /* ---------- Icons ---------- */
+
+  const svg = (inner, cls = '') =>
+    `<svg class="ic${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${inner}</svg>`;
+
+  const ICON = {
+    check: svg('<path d="M6 12.5l4 4 8-9"/>', 'i-check'),
+    dash: svg('<path d="M7 12h10"/>', 'i-check'),
+    minus: svg('<path d="M6 12h12"/>'),
+    plus: svg('<path d="M12 5v14M5 12h14"/>'),
+    chev: svg('<path d="M6 9l6 6 6-6"/>', 'chev'),
+    left: svg('<path d="M15 6l-6 6 6 6"/>'),
+    right: svg('<path d="M9 6l6 6-6 6"/>'),
+    go: svg('<path d="M9 6l6 6-6 6"/>', 'go'),
+    up: svg('<path d="M12 19V5M6 11l6-6 6 6"/>'),
+    down: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
+    swap: svg('<path d="M7 9h11l-3-3M17 15H6l3 3"/>'),
+    close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+    share: svg('<path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 11v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8"/>', 'share-glyph'),
+  };
+
+  const TAB_ICON = {
+    today: svg('<circle cx="12" cy="12" r="8" opacity=".35"/><path class="accent" d="M12 4a8 8 0 0 1 7.75 10"/>'),
+    history: svg('<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/><path class="accent" d="M9 15h.01M12 15h.01M15 15h.01" stroke-width="2.6"/>'),
+    tasks: svg('<path d="M10 7h10M10 12h10M10 17h10"/><path class="accent" d="M4.5 7h.01M4.5 12h.01M4.5 17h.01" stroke-width="2.8"/>'),
+    settings: svg('<path d="M4 8h8M18 8h2M4 16h2M12 16h8"/><circle class="accent" cx="15" cy="8" r="2.5"/><circle class="accent" cx="9" cy="16" r="2.5"/>'),
+  };
+
+  /* ---------- Starter tasks ---------- */
+
+  const STARTER_CATEGORIES = [
+    { id: 'basics', name: 'Basics' },
+    { id: 'school', name: 'School' },
+    { id: 'fitness', name: 'Fitness & health' },
+    { id: 'growth', name: 'Growth & hobbies' },
+    { id: 'work', name: 'Work & goals' },
+    { id: 'slips', name: 'Slip-ups' },
+  ];
+
+  function T(id, cat, name, pts, o = {}) {
+    return {
+      id,
+      cat,
+      name,
+      pts,
+      when: o.when || 'every',
+      days: o.days || [],
+      repeat: !!o.max,
+      max: o.max || 3,
+      must: !!o.must,
+      active: o.active !== false,
+      note: o.note || '',
+    };
+  }
+
+  const STARTER_TASKS = [
+    // Basics: small stuff, small points
+    T('make-bed', 'basics', 'Make bed', 2),
+    T('brush', 'basics', 'Brush teeth', 1, { max: 2, must: true, note: 'Morning and night' }),
+    T('floss', 'basics', 'Floss', 1),
+    T('shower', 'basics', 'Shower', 2),
+    T('water', 'basics', 'Finish a water bottle', 2, { max: 4 }),
+    T('tidy', 'basics', 'Tidy room or desk (10 min)', 3),
+    T('help-home', 'basics', 'Help out at home', 4, { max: 2, note: 'Dishes, laundry, trash, cooking' }),
+    T('plan-tomorrow', 'basics', "Plan tomorrow's top 3", 3),
+    T('lights-11', 'basics', 'Lights out by 11 PM', 5, { when: 'school' }),
+    T('lights-12', 'basics', 'Lights out by midnight', 5, { when: 'off' }),
+    T('deep-clean', 'basics', 'Deep clean room or do laundry', 6, { when: 'off' }),
+    T('plan-week', 'basics', 'Plan the week ahead', 5, { when: 'custom', days: [0] }),
+    // School
+    T('calc', 'school', 'AP Calc BC homework', 12),
+    T('stats', 'school', 'AP Stats homework', 10),
+    T('micro', 'school', 'AP Micro homework or reading', 10),
+    T('other-class', 'school', 'Other class assignment', 8, { max: 3 }),
+    T('study-block', 'school', 'Study block (30 min)', 10, { max: 4, note: 'Test prep, review, practice problems' }),
+    T('review-notes', 'school', "Review today's class notes (15 min)", 5, { when: 'school' }),
+    T('hw-on-track', 'school', 'Homework on track', 5, { when: 'school', must: true, note: 'Nothing due tomorrow is left undone' }),
+    // Fitness & health
+    T('workout', 'fitness', 'Workout (30+ min)', 15),
+    T('abs', 'fitness', 'Ab routine', 8),
+    T('stretch', 'fitness', 'Stretch or mobility (10 min)', 4),
+    T('steps', 'fitness', 'Hit 8,000 steps', 5),
+    T('breakfast', 'fitness', 'Eat a real breakfast', 3),
+    T('outside', 'fitness', 'Get outside (15+ min)', 3),
+    // Growth & hobbies
+    T('read', 'growth', 'Read a book (20 min)', 8, { max: 3 }),
+    T('puzzles', 'growth', 'Chess puzzles (15 min)', 4, { max: 2 }),
+    T('rapid', 'growth', 'Play a 10-min rapid game', 3, { max: 3 }),
+    T('analyze', 'growth', 'Analyze one of my games', 6),
+    T('learn', 'growth', 'Learn something new (20 min)', 5, { note: 'A course, video, or article' }),
+    T('people', 'growth', 'Time with family or friends', 5),
+    // Work & goals
+    T('ref', 'work', 'Ref a game', 15, { max: 4, note: 'Center or AR' }),
+    T('outreach', 'work', 'Internship outreach', 10, { max: 3, note: 'Email or call one firm' }),
+    T('apps', 'work', 'College or scholarship application (30 min)', 12, { max: 2 }),
+    T('sie', 'work', 'SIE study (30 min)', 10, { max: 3, active: false, note: 'Paused until January' }),
+    T('markets', 'work', 'Markets and investing research (15 min)', 4),
+    T('fbla', 'work', 'FBLA prep (20 min)', 6),
+    T('project', 'work', 'Side project (30 min)', 8, { max: 2, note: 'Coding, websites, LinkedIn projects' }),
+    // Slip-ups: these take points away
+    T('doomscroll', 'slips', 'Doomscrolled for an hour or more', -10, { max: 3 }),
+    T('phone-bed', 'slips', 'On my phone in bed after midnight', -5),
+    T('gaming', 'slips', 'Gaming for 2+ hours', -8),
+    T('late-work', 'slips', 'Late or missing assignment', -15, { when: 'school' }),
+    T('snooze', 'slips', 'Snoozed 3+ times', -3, { when: 'school' }),
+  ];
+
+  const DEFAULT_SETTINGS = {
+    name: 'Thibault',
+    goal: 100,
+    dayStartHour: 3,
+    schoolDays: [1, 2, 3, 4, 5],
+    haptics: true,
+    celebrate: true,
+    lastBackup: null,
+  };
+
+  /* ---------- Small helpers ---------- */
+
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const esc = (s) =>
+    String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const cssEsc = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&'));
+  const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
+  const fmtPts = (n) => (n > 0 ? `+${n}` : n < 0 ? `${MINUS}${Math.abs(n)}` : '0');
+  const fmtScore = (n) => (n < 0 ? `${MINUS}${Math.abs(n)}` : String(n));
+
+  function clampInt(v, min, max, dflt) {
+    const n = Math.round(Number(v));
+    if (!Number.isFinite(n)) return dflt;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  /* ---------- Dates (a "day key" is YYYY-MM-DD in local time) ---------- */
+
+  const pad = (n) => String(n).padStart(2, '0');
+  const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parseKey = (k) => {
+    const [y, m, d] = k.split('-').map(Number);
+    return new Date(y, m - 1, d, 12, 0, 0, 0);
+  };
+  const shiftKey = (k, n) => {
+    const d = parseKey(k);
+    d.setDate(d.getDate() + n);
+    return keyOf(d);
+  };
+  const weekdayOf = (k) => parseKey(k).getDay();
+  const fmtLong = (k) => parseKey(k).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  const fmtFull = (k) => parseKey(k).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  const monthLabel = (mk, withYear) => {
+    const [y, m] = mk.split('-').map(Number);
+    return new Date(y, m - 1, 1, 12).toLocaleDateString('en-US', withYear ? { month: 'long', year: 'numeric' } : { month: 'long' });
+  };
+  const shiftMonthKey = (mk, n) => {
+    const [y, m] = mk.split('-').map(Number);
+    const d = new Date(y, m - 1 + n, 1, 12);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+  };
+
+  // The day rolls over at settings.dayStartHour, so 1 AM homework still counts for "today".
+  function todayKey() {
+    const h = state.settings.dayStartHour || 0;
+    return keyOf(new Date(Date.now() - h * 3600000));
+  }
+
+  /* ---------- State: load, migrate, save ---------- */
+
+  let storageOk = true;
+
+  function freshState() {
+    return {
+      v: 1,
+      createdAt: Date.now(),
+      settings: clone(DEFAULT_SETTINGS),
+      categories: clone(STARTER_CATEGORIES),
+      tasks: clone(STARTER_TASKS),
+      days: {},
+      prefs: { collapsed: {}, hideInstall: false },
+    };
+  }
+
+  function normalizeTask(t, catIds, fallbackCat) {
+    const n = T(
+      String(t.id),
+      catIds.has(t.cat) ? t.cat : fallbackCat,
+      String(t.name || 'Untitled task').slice(0, 80),
+      clampInt(t.pts, -MAX_PTS, MAX_PTS, 0)
+    );
+    n.when = ['every', 'school', 'off', 'custom'].includes(t.when) ? t.when : 'every';
+    n.days = Array.isArray(t.days) ? [...new Set(t.days.map(Number).filter((d) => d >= 0 && d <= 6))] : [];
+    n.repeat = !!t.repeat;
+    n.max = clampInt(t.max, 2, 20, 3);
+    n.must = !!t.must;
+    n.active = t.active !== false;
+    n.note = typeof t.note === 'string' ? t.note.slice(0, 120) : '';
+    return n;
+  }
+
+  function migrate(raw) {
+    const base = freshState();
+    if (!raw || typeof raw !== 'object') return base;
+    const s = { v: 1, createdAt: Number(raw.createdAt) || Date.now() };
+
+    s.settings = Object.assign({}, base.settings, raw.settings && typeof raw.settings === 'object' ? raw.settings : {});
+    s.settings.goal = clampInt(s.settings.goal, 10, 1000, 100);
+    s.settings.dayStartHour = clampInt(s.settings.dayStartHour, 0, 5, 3);
+    s.settings.schoolDays = Array.isArray(s.settings.schoolDays)
+      ? [...new Set(s.settings.schoolDays.map(Number).filter((d) => d >= 0 && d <= 6))]
+      : [1, 2, 3, 4, 5];
+    s.settings.name = String(s.settings.name || '').slice(0, 30);
+
+    const cats = Array.isArray(raw.categories)
+      ? raw.categories.filter((c) => c && c.id).map((c) => ({ id: String(c.id), name: String(c.name || 'Untitled').slice(0, 40) }))
+      : [];
+    s.categories = cats.length ? cats : base.categories;
+    const catIds = new Set(s.categories.map((c) => c.id));
+    const fallback = s.categories[0].id;
+
+    const seen = new Set();
+    s.tasks = Array.isArray(raw.tasks)
+      ? raw.tasks
+          .filter((t) => t && t.id && !seen.has(String(t.id)) && seen.add(String(t.id)))
+          .map((t) => normalizeTask(t, catIds, fallback))
+      : base.tasks;
+
+    s.days = {};
+    if (raw.days && typeof raw.days === 'object') {
+      for (const [k, d] of Object.entries(raw.days)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || !d || typeof d !== 'object') continue;
+        s.days[k] = {
+          log: Array.isArray(d.log) ? d.log.filter((e) => e && e.id != null).map((e) => ({ ...e, p: Number(e.p) || 0 })) : [],
+          extras: Array.isArray(d.extras) ? d.extras.filter((x) => x && x.id) : [],
+          note: typeof d.note === 'string' ? d.note : '',
+        };
+        if (d.type === 'school' || d.type === 'off') s.days[k].type = d.type;
+        if (Array.isArray(d.must)) s.days[k].must = d.must;
+        if (d.goal) s.days[k].goal = clampInt(d.goal, 10, 1000, 100);
+      }
+    }
+
+    s.prefs = Object.assign({}, base.prefs, raw.prefs && typeof raw.prefs === 'object' ? raw.prefs : {});
+    if (!s.prefs.collapsed || typeof s.prefs.collapsed !== 'object') s.prefs.collapsed = {};
+    return s;
+  }
+
+  function load() {
+    let raw = null;
+    try {
+      raw = localStorage.getItem(STORE_KEY);
+    } catch (e) {
+      storageOk = false;
+      return freshState();
+    }
+    if (!raw) return freshState();
+    try {
+      return migrate(JSON.parse(raw));
+    } catch (e) {
+      // Keep the unreadable copy instead of overwriting it.
+      try { localStorage.setItem(`${STORE_KEY}:unreadable-${Date.now()}`, raw); } catch (_) { /* ignore */ }
+      return freshState();
+    }
+  }
+
+  let state = load();
+
+  function save() {
+    refreshSnapshot(todayKey());
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      storageOk = true;
+    } catch (e) {
+      storageOk = false;
+    }
+  }
+
+  let saveTimer = null;
+  function saveSoon() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, 300);
+  }
+
+  /* ---------- Day model ---------- */
+
+  const getDay = (k) => state.days[k] || null;
+
+  function ensureDay(k) {
+    if (!state.days[k]) {
+      state.days[k] = { log: [], extras: [], note: '' };
+      // A past day gets its must-dos and goal fixed the moment it is first edited.
+      if (k !== todayKey()) refreshSnapshot(k);
+    }
+    return state.days[k];
+  }
+
+  const defaultType = (k) => (state.settings.schoolDays.includes(weekdayOf(k)) ? 'school' : 'off');
+  const dayType = (k) => {
+    const d = getDay(k);
+    return d && (d.type === 'school' || d.type === 'off') ? d.type : defaultType(k);
+  };
+
+  function showsOn(t, k) {
+    switch (t.when) {
+      case 'school': return dayType(k) === 'school';
+      case 'off': return dayType(k) === 'off';
+      case 'custom': return t.days.includes(weekdayOf(k));
+      default: return true;
+    }
+  }
+
+  const findTask = (id) => state.tasks.find((t) => t.id === id) || null;
+  const findItem = (k, id) => findTask(id) || ((getDay(k) || {}).extras || []).find((x) => x.id === id) || null;
+  const shownTasks = (k) => state.tasks.filter((t) => t.active && showsOn(t, k));
+  const liveMust = (k) => shownTasks(k).filter((t) => t.must).map((t) => ({ id: t.id, name: t.name }));
+
+  // Today always uses the live task list. Past days keep the must-dos and goal they had.
+  function mustFor(k) {
+    const d = getDay(k);
+    if (k === todayKey() || !d || !Array.isArray(d.must)) return liveMust(k);
+    return d.must;
+  }
+  function goalFor(k) {
+    const d = getDay(k);
+    if (k === todayKey() || !d || !d.goal) return state.settings.goal;
+    return d.goal;
+  }
+  function refreshSnapshot(k) {
+    const d = state.days[k];
+    if (!d) return;
+    d.must = liveMust(k);
+    d.goal = state.settings.goal;
+  }
+
+  function countFor(d, id) {
+    if (!d) return 0;
+    let c = 0;
+    for (const e of d.log) if (e.id === id) c++;
+    return c;
+  }
+  const scoreOf = (k) => {
+    const d = getDay(k);
+    return d ? d.log.reduce((s, e) => s + (Number(e.p) || 0), 0) : 0;
+  };
+  function mustStatus(k) {
+    const d = getDay(k);
+    const list = mustFor(k);
+    return { list, missing: list.filter((m) => countFor(d, m.id) === 0) };
+  }
+  const isFull = (k) => scoreOf(k) >= goalFor(k) && mustStatus(k).missing.length === 0;
+  const mustName = (m) => (findTask(m.id) || m).name;
+
+  function firstKey() {
+    let min = todayKey();
+    for (const k in state.days) if (k < min && state.days[k].log.length) min = k;
+    return min;
+  }
+  function currentStreak() {
+    let k = todayKey();
+    if (!isFull(k)) k = shiftKey(k, -1);
+    let n = 0;
+    while (n < 5000 && isFull(k)) {
+      n++;
+      k = shiftKey(k, -1);
+    }
+    return n;
+  }
+  function bestStreak() {
+    const end = todayKey();
+    let k = firstKey();
+    let run = 0;
+    let best = 0;
+    let guard = 0;
+    while (k <= end && guard++ < 5000) {
+      if (isFull(k)) {
+        run++;
+        if (run > best) best = run;
+      } else run = 0;
+      k = shiftKey(k, 1);
+    }
+    return best;
+  }
+
+  /* ---------- Environment ---------- */
+
+  const isStandalone = () =>
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let installEvent = null;
+
+  let hapticEl = null;
+  function haptic() {
+    if (!state.settings.haptics) return;
+    try {
+      if (typeof navigator.vibrate === 'function') {
+        navigator.vibrate(8);
+        return;
+      }
+      // iOS Safari has no vibrate(); toggling a hidden native switch gives a light tap on iOS 18+.
+      if (!hapticEl) {
+        hapticEl = document.createElement('label');
+        hapticEl.className = 'haptic';
+        hapticEl.setAttribute('aria-hidden', 'true');
+        hapticEl.innerHTML = '<input type="checkbox" switch tabindex="-1">';
+        document.body.appendChild(hapticEl);
+      }
+      hapticEl.click();
+    } catch (e) {
+      /* no haptics on this device */
+    }
+  }
+
+  /* ---------- UI state ---------- */
+
+  const ui = { tab: 'today', viewKey: null, ringKey: null, ringP: 0, moreOpen: false, reorder: false, month: null };
+  const view = document.getElementById('view');
+  const currentKey = () => ui.viewKey || todayKey();
+
+  let toastTimer = null;
+  function toast(msg, action) {
+    const el = document.getElementById('toast');
+    el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button">${esc(action.label)}</button>` : ''}`;
+    if (action) el.querySelector('button').addEventListener('click', () => { hideToast(); action.run(); }, { once: true });
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, action ? 4500 : 2600);
+  }
+  function hideToast() {
+    document.getElementById('toast').classList.remove('show');
+  }
+
+  const TABS = [['today', 'Today'], ['history', 'History'], ['tasks', 'Tasks'], ['settings', 'Settings']];
+  function renderTabbar() {
+    document.getElementById('tabbar').innerHTML = TABS.map(
+      ([id, label]) =>
+        `<button type="button" class="tab" data-action="tab" data-tab="${id}" aria-current="${ui.tab === id ? 'page' : 'false'}">${TAB_ICON[id]}<span>${label}</span></button>`
+    ).join('');
+  }
+
+  function render() {
+    for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-current', b.dataset.tab === ui.tab ? 'page' : 'false');
+    if (ui.tab === 'history') renderHistory();
+    else if (ui.tab === 'tasks') renderTasks();
+    else if (ui.tab === 'settings') renderSettings();
+    else renderToday();
+  }
+
+  /* ---------- Today ---------- */
+
+  function greeting() {
+    const h = new Date().getHours();
+    const part = h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+    const name = state.settings.name.trim();
+    return name ? `${part}, ${name}` : part;
+  }
+
+  function installHint() {
+    if (isStandalone() || state.prefs.hideInstall) return '';
+    if (isIOS) {
+      return `<div class="hint"><strong>Put Full Day on your home screen.</strong> Tap ${ICON.share} Share, then Add to Home Screen. After that, open it from the new icon, because Safari keeps its own separate copy of your check-offs.
+        <div class="hint-actions"><button type="button" class="btn-sm" data-action="hide-install">Got it</button></div></div>`;
+    }
+    if (installEvent) {
+      return `<div class="hint"><strong>Install Full Day</strong> to open it from your home screen like an app.
+        <div class="hint-actions"><button type="button" class="btn-sm primary" data-action="install">Install</button><button type="button" class="btn-sm" data-action="hide-install">Not now</button></div></div>`;
+    }
+    return '';
+  }
+
+  function heroHTML(k) {
+    const p0 = ui.ringKey === k ? ui.ringP : 0;
+    return `<section class="hero">
+      <div class="ring-wrap">
+        <svg class="ring" viewBox="0 0 240 240" aria-hidden="true" focusable="false">
+          <circle class="ring-track" cx="120" cy="120" r="${RING_R}"/>
+          <circle class="ring-fill${p0 === 0 ? ' zero' : ''}" cx="120" cy="120" r="${RING_R}" transform="rotate(-90 120 120)"
+            stroke-dasharray="${RING_C.toFixed(2)}" style="stroke-dashoffset:${(RING_C * (1 - p0)).toFixed(2)}"/>
+        </svg>
+        <div class="ring-center"><div class="score" id="score">0</div><div class="score-sub" id="score-sub"></div></div>
+      </div>
+      <p class="status" id="status" aria-live="polite"></p>
+      <div class="musts" id="musts"></div>
+    </section>`;
+  }
+
+  function taskRow(t, isExtra = false) {
+    const neg = t.pts < 0;
+    const cls = ['task', neg ? 'neg' : '', t.repeat ? 'rep' : ''].filter(Boolean).join(' ');
+    let side = '';
+    if (isExtra) {
+      side = `<button type="button" class="minus" data-action="remove-extra" data-id="${esc(t.id)}" aria-label="Remove ${esc(t.name)}">${ICON.close}</button>`;
+    } else if (t.repeat) {
+      side = `<button type="button" class="minus" data-action="unlog" data-id="${esc(t.id)}" aria-label="Take one off ${esc(t.name)}" hidden>${ICON.minus}</button>`;
+    }
+    return `<li class="${cls}" data-id="${esc(t.id)}">
+      <button type="button" class="task-hit" data-action="log" data-id="${esc(t.id)}"${t.repeat ? '' : ' aria-pressed="false"'}>
+        <span class="check" aria-hidden="true">${neg ? ICON.dash : ICON.check}<span class="cnt"></span></span>
+        <span class="tx"><span class="nm">${esc(t.name)}${t.must ? '<span class="must-tag">Must-do</span>' : ''}</span>${t.note ? `<span class="nt">${esc(t.note)}</span>` : ''}</span>
+        <span class="pts">${fmtPts(t.pts)}${t.repeat ? '<span class="per">each</span>' : ''}</span>
+      </button>${side}
+    </li>`;
+  }
+
+  function groupHTML(id, name, rows) {
+    const collapsed = !!state.prefs.collapsed[id];
+    return `<section class="group${collapsed ? ' collapsed' : ''}" data-group="${esc(id)}">
+      <button type="button" class="group-head" data-action="collapse" data-id="${esc(id)}" aria-expanded="${!collapsed}">
+        <span>${esc(name)}</span><span class="gright"><span class="sum" data-sum="${esc(id)}"></span>${ICON.chev}</span>
+      </button>
+      <ul class="list tl">${rows}</ul>
+    </section>`;
+  }
+
+  function renderToday() {
+    const tk = todayKey();
+    if (ui.viewKey && ui.viewKey >= tk) ui.viewKey = null;
+    const k = currentKey();
+    const isToday = k === tk;
+    const type = dayType(k);
+    const shown = shownTasks(k);
+    const shownIds = new Set(shown.map((t) => t.id));
+    const others = state.tasks.filter((t) => t.active && !shownIds.has(t.id));
+    const d = getDay(k);
+    const extras = d ? d.extras : [];
+
+    let h = '';
+    if (!storageOk) {
+      h += `<div class="banner warn" role="alert"><span>This browser isn't saving your check-offs. Private browsing can cause this.</span></div>`;
+    }
+    if (!isToday) {
+      h += `<div class="banner"><span>Editing ${esc(fmtLong(k))}</span><button type="button" data-action="back-today">Back to today</button></div>`;
+    }
+    h += `<header class="day-head">
+      <div><h1 class="day-date">${esc(fmtLong(k))}</h1><p class="day-greet">${isToday ? esc(greeting()) : 'Past day'}</p></div>
+      <button type="button" class="type-pill" data-action="toggle-type" aria-label="${type === 'school' ? 'School day' : 'Off day'}. Tap to switch.">${type === 'school' ? 'School day' : 'Off day'}${ICON.swap}</button>
+    </header>`;
+    if (isToday) h += installHint();
+    h += heroHTML(k);
+
+    for (const cat of state.categories) {
+      const list = shown.filter((t) => t.cat === cat.id);
+      if (list.length) h += groupHTML(cat.id, cat.name, list.map((t) => taskRow(t)).join(''));
+    }
+
+    h += `<section class="group" data-group="extra">
+      <div class="group-head static"><span>${isToday ? 'Today only' : 'This day only'}</span><span class="sum" data-sum="extra"></span></div>
+      <ul class="list tl">${extras.map((x) => taskRow(x, true)).join('')}
+        <li><button type="button" class="add-row" data-action="add-extra">${ICON.plus}<span>Add a one-time task</span></button></li>
+      </ul>
+    </section>`;
+
+    if (others.length) {
+      const open = ui.moreOpen;
+      h += `<section class="group more${open ? '' : ' collapsed'}" data-group="more">
+        <button type="button" class="group-head" data-action="more" aria-expanded="${open}">
+          <span>Not on ${isToday ? "today's" : "this day's"} list<span class="count">${others.length}</span></span>${ICON.chev}
+        </button>
+        <ul class="list tl">${others.map((t) => taskRow(t)).join('')}</ul>
+      </section>`;
+    }
+
+    h += `<section class="group">
+      <label class="group-head static" for="day-note">Note</label>
+      <textarea id="day-note" class="input note" rows="3" maxlength="600" placeholder="${isToday ? 'What made today good, or what got in the way?' : 'Anything to remember about this day?'}">${esc(d ? d.note : '')}</textarea>
+    </section>`;
+
+    view.innerHTML = h;
+    updateToday();
+  }
+
+  function ariaFor(item, c) {
+    const pts = `${item.pts < 0 ? 'minus ' : ''}${Math.abs(item.pts)} points`;
+    if (item.repeat) return `${item.name}, ${pts} each, ${c} of ${item.max} today. Tap to add one.`;
+    return `${item.name}, ${pts}${item.must ? ', must-do' : ''}`;
+  }
+
+  function updateToday() {
+    const k = currentKey();
+    const d = getDay(k);
+    for (const li of view.querySelectorAll('li.task')) {
+      const id = li.dataset.id;
+      const item = findItem(k, id);
+      if (!item) continue;
+      const c = countFor(d, id);
+      li.classList.toggle('done', c > 0);
+      const hit = li.querySelector('.task-hit');
+      hit.setAttribute('aria-label', ariaFor(item, c));
+      if (item.repeat) {
+        li.classList.toggle('has-count', c > 0);
+        li.classList.toggle('maxed', c >= item.max);
+        li.querySelector('.cnt').textContent = c > 0 ? String(c) : '';
+        const m = li.querySelector('.minus');
+        if (m) m.hidden = c === 0;
+      } else {
+        hit.setAttribute('aria-pressed', String(c > 0));
+      }
+    }
+
+    const sums = {};
+    if (d) {
+      for (const e of d.log) {
+        const t = findTask(e.id);
+        const cat = t ? t.cat : e.c || 'extra';
+        sums[cat] = (sums[cat] || 0) + (Number(e.p) || 0);
+      }
+    }
+    for (const el of view.querySelectorAll('[data-sum]')) {
+      const v = sums[el.dataset.sum] || 0;
+      el.textContent = v ? fmtPts(v) : '';
+      el.classList.toggle('neg', v < 0);
+    }
+    updateHero(k);
+  }
+
+  function updateHero(k) {
+    const hero = view.querySelector('.hero');
+    if (!hero) return;
+    const s = scoreOf(k);
+    const g = goalFor(k);
+    const ms = mustStatus(k);
+    const full = s >= g && ms.missing.length === 0;
+    const p = Math.max(0, Math.min(1, s / g));
+    const fill = hero.querySelector('.ring-fill');
+    fill.getBoundingClientRect(); // let the browser register the old value so the ring animates
+    fill.style.strokeDashoffset = (RING_C * (1 - p)).toFixed(2);
+    fill.classList.toggle('zero', p === 0);
+    ui.ringKey = k;
+    ui.ringP = p;
+
+    hero.classList.toggle('is-full', full);
+    $('#score').textContent = fmtScore(s);
+    $('#score-sub').textContent = `of ${g}`;
+
+    const isToday = k === todayKey();
+    const d = getDay(k);
+    let status;
+    if (full) status = s > g ? `Full day, ${s - g} over the goal` : 'Full day';
+    else if (s >= g) status = ms.missing.length === 1 ? 'Finish your must-do to lock in a full day' : `Finish ${ms.missing.length} must-dos to lock in a full day`;
+    else if (isToday && !(d && d.log.length)) status = 'Check off tasks as you finish them';
+    else status = isToday ? `${g - s} points to a full day` : `${g - s} points short of a full day`;
+    $('#status').textContent = status;
+
+    $('#musts').innerHTML = ms.list.length
+      ? `<span class="musts-label">Must-dos</span>${ms.list
+          .map((m) => {
+            const done = countFor(d, m.id) > 0;
+            return `<span class="chip${done ? ' done' : ''}">${done ? ICON.check : ''}${esc(mustName(m))}</span>`;
+          })
+          .join('')}`
+      : '';
+  }
+
+  function removeLastEntry(d, id) {
+    for (let i = d.log.length - 1; i >= 0; i--) {
+      if (d.log[i].id === id) {
+        d.log.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function popRow(id) {
+    const li = view.querySelector(`li.task[data-id="${cssEsc(id)}"]`);
+    if (!li) return;
+    li.classList.remove('pop');
+    void li.offsetWidth;
+    li.classList.add('pop');
+  }
+
+  function doLog(id) {
+    const k = currentKey();
+    const item = findItem(k, id);
+    if (!item) return;
+    const d = ensureDay(k);
+    const wasFull = isFull(k);
+    const c = countFor(d, id);
+
+    if (!item.repeat && c > 0) {
+      removeLastEntry(d, id);
+      save();
+      haptic();
+      updateToday();
+      return;
+    }
+    if (item.repeat && c >= item.max) {
+      toast(`${item.max} times is the daily limit for this one`);
+      return;
+    }
+    d.log.push({ e: uid(), id, n: item.name, p: item.pts, c: findTask(id) ? item.cat : 'extra', t: Date.now() });
+    save();
+    haptic();
+    updateToday();
+    popRow(id);
+    if (!wasFull && isFull(k) && k === todayKey()) celebrate();
+  }
+
+  function doUnlog(id) {
+    const d = getDay(currentKey());
+    if (d && removeLastEntry(d, id)) {
+      save();
+      haptic();
+      updateToday();
+    }
+  }
+
+  function celebrate() {
+    const hero = view.querySelector('.hero');
+    const n = currentStreak();
+    if (hero && state.settings.celebrate) {
+      hero.classList.remove('celebrate');
+      void hero.offsetWidth;
+      hero.classList.add('celebrate');
+      if (!reduceMotion()) {
+        const wrap = hero.querySelector('.ring-wrap');
+        const r = wrap.clientWidth / 2;
+        const count = 18;
+        for (let i = 0; i < count; i++) {
+          const a = (i / count) * Math.PI * 2 - Math.PI / 2;
+          const s = document.createElement('span');
+          s.className = 'spark';
+          const from = r * 0.86;
+          const to = r + 14 + Math.random() * 22;
+          s.style.setProperty('--sx', `${(Math.cos(a) * from).toFixed(1)}px`);
+          s.style.setProperty('--sy', `${(Math.sin(a) * from).toFixed(1)}px`);
+          s.style.setProperty('--dx', `${(Math.cos(a) * to).toFixed(1)}px`);
+          s.style.setProperty('--dy', `${(Math.sin(a) * to).toFixed(1)}px`);
+          s.style.animationDelay = `${Math.round(Math.random() * 90)}ms`;
+          wrap.appendChild(s);
+          setTimeout(() => s.remove(), 1300);
+        }
+      }
+    }
+    setTimeout(haptic, 120);
+    toast(n > 1 ? `Full day. ${n} in a row.` : 'Full day. Streak started.');
+  }
+
+  function toggleType() {
+    const k = currentKey();
+    const d = ensureDay(k);
+    const next = dayType(k) === 'school' ? 'off' : 'school';
+    if (next === defaultType(k)) delete d.type;
+    else d.type = next;
+    if (k !== todayKey()) d.must = liveMust(k);
+    save();
+    renderToday();
+    toast(next === 'off' ? 'Off day. School-day tasks are tucked away below.' : 'School day. School-day tasks are back.');
+  }
+
+  function toggleCollapse(id, el) {
+    const now = !state.prefs.collapsed[id];
+    if (now) state.prefs.collapsed[id] = true;
+    else delete state.prefs.collapsed[id];
+    save();
+    el.closest('.group').classList.toggle('collapsed', now);
+    el.setAttribute('aria-expanded', String(!now));
+  }
+
+  function openExtraSheet() {
+    const k = currentKey();
+    const isToday = k === todayKey();
+    openSheet(
+      `<div class="grabber"></div>
+      <div class="sheet-top"><h2 class="sheet-title">One-time task</h2>${closeBtn()}</div>
+      <p class="help top">It shows up on ${isToday ? "today's" : "this day's"} list only.</p>
+      <label class="field"><span class="lbl">Name</span><input class="input" id="x-name" maxlength="60" placeholder="Return library books" autocomplete="off" enterkeyhint="done" autofocus></label>
+      <div class="field"><span class="lbl-text">Points</span>
+        <div class="stepper">${stepBtn('x-pts', -1, 'Fewer points')}<input class="input" id="x-pts" inputmode="numeric" pattern="[0-9]*" value="5" data-min="1" data-max="${MAX_PTS}" aria-label="Points">${stepBtn('x-pts', 1, 'More points')}</div>
+      </div>
+      <p class="form-error" id="x-err" role="alert" hidden></p>
+      <div class="sheet-actions"><button type="button" class="btn btn-primary btn-block" id="x-save">Add to ${isToday ? 'today' : 'this day'}</button></div>`,
+      (sheet) => {
+        const go = () => {
+          const name = $('#x-name', sheet).value.trim();
+          const pts = parseInt($('#x-pts', sheet).value, 10);
+          const err = $('#x-err', sheet);
+          if (!name) { err.textContent = 'Give it a name.'; err.hidden = false; return; }
+          if (!Number.isFinite(pts) || pts < 1 || pts > MAX_PTS) { err.textContent = `Points must be a whole number from 1 to ${MAX_PTS}.`; err.hidden = false; return; }
+          ensureDay(k).extras.push({ id: 'x-' + uid(), name: name.slice(0, 60), pts, repeat: false, max: 1, must: false });
+          save();
+          closeSheet();
+          renderToday();
+        };
+        $('#x-save', sheet).addEventListener('click', go);
+        $('#x-name', sheet).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+      },
+      'One-time task'
+    );
+  }
+
+  function removeExtra(id) {
+    const d = getDay(currentKey());
+    if (!d) return;
+    const i = d.extras.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    const [x] = d.extras.splice(i, 1);
+    const entries = d.log.filter((e) => e.id === id);
+    d.log = d.log.filter((e) => e.id !== id);
+    save();
+    renderToday();
+    toast(`Removed ${x.name}`, {
+      label: 'Undo',
+      run: () => {
+        d.extras.splice(i, 0, x);
+        d.log.push(...entries);
+        save();
+        if (ui.tab === 'today') renderToday();
+      },
+    });
+  }
+
+  let noteTimer = null;
+  let notePending = null;
+  function queueNote(k, val) {
+    notePending = { k, val };
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(flushNote, 400);
+  }
+  function flushNote() {
+    clearTimeout(noteTimer);
+    if (!notePending) return;
+    const { k, val } = notePending;
+    notePending = null;
+    if (!getDay(k) && !val.trim()) return;
+    ensureDay(k).note = val;
+    save();
+  }
+
+  /* ---------- History ---------- */
+
+  const stat = (label, value, unit) =>
+    `<div class="stat"><span class="lbl">${esc(label)}</span><span class="val">${esc(String(value))}${unit ? `<span class="unit">${esc(unit)}</span>` : ''}</span></div>`;
+
+  function monthSummary(month, first, tk) {
+    const [y, m] = month.split('-').map(Number);
+    const daysIn = new Date(y, m, 0).getDate();
+    let full = 0;
+    let elapsed = 0;
+    for (let i = 1; i <= daysIn; i++) {
+      const k = `${month}-${pad(i)}`;
+      if (k > tk) break;
+      if (k < first) continue;
+      elapsed++;
+      if (isFull(k)) full++;
+    }
+    return { full, elapsed };
+  }
+
+  function recentAverage(first, tk) {
+    let sum = 0;
+    let n = 0;
+    for (let i = 1; i <= 7; i++) {
+      const k = shiftKey(tk, -i);
+      if (k < first) break;
+      sum += scoreOf(k);
+      n++;
+    }
+    return n ? Math.round(sum / n) : null;
+  }
+
+  function topRoundedBar(x, y, w, h, r) {
+    const rr = Math.min(r, h, w / 2);
+    return `M${x},${y + h}V${y + rr}A${rr},${rr} 0 0 1 ${x + rr},${y}H${x + w - rr}A${rr},${rr} 0 0 1 ${x + w},${y + rr}V${y + h}Z`;
+  }
+
+  function weekChart(tk) {
+    const W = 340;
+    const H = 158;
+    const top = 20;
+    const bottom = 26;
+    const left = 2;
+    const right = 64;
+    const plotH = H - top - bottom;
+    const keys = [];
+    for (let i = 6; i >= 0; i--) keys.push(shiftKey(tk, -i));
+    const vals = keys.map((k) => ({ k, s: scoreOf(k), full: isFull(k) }));
+    const goal = state.settings.goal;
+    const maxV = Math.max(goal * 1.2, ...vals.map((v) => v.s));
+    const band = (W - left - right) / 7;
+    const bw = Math.min(24, band * 0.52);
+    const base = top + plotH;
+    const yOf = (v) => base - (Math.max(0, v) / maxV) * plotH;
+
+    let bars = '';
+    let labels = '';
+    let hits = '';
+    vals.forEach((v, i) => {
+      const cx = left + band * i + band / 2;
+      const h = base - yOf(v.s);
+      if (h > 0.5) bars += `<path class="bar${v.full ? ' full' : ''}" d="${topRoundedBar(cx - bw / 2, base - h, bw, h, 4)}"/>`;
+      labels += `<text x="${cx.toFixed(1)}" y="${H - 7}" text-anchor="middle">${i === 6 ? 'Today' : WD_ABBR[weekdayOf(v.k)]}</text>`;
+      const label = `${fmtLong(v.k)}: ${fmtScore(v.s)} points${v.full ? ', full day' : ''}`;
+      hits += `<rect class="hit" x="${(cx - band / 2).toFixed(1)}" y="${top - 10}" width="${band.toFixed(1)}" height="${plotH + bottom + 10}" data-action="open-day" data-key="${v.k}" role="button" tabindex="0" aria-label="${esc(label)}"><title>${esc(label)}</title></rect>`;
+    });
+
+    const gy = yOf(goal);
+    const t = vals[6];
+    const tcx = left + band * 6 + band / 2;
+    // Today's value sits on its bar; if that lands on the goal line, lift it clear.
+    let tLabelY = yOf(t.s) - 7;
+    if (Math.abs(tLabelY - 4 - gy) < 9) tLabelY = gy - 7;
+    const todayVal = `<text class="val" x="${tcx.toFixed(1)}" y="${Math.max(12, tLabelY).toFixed(1)}" text-anchor="middle">${fmtScore(t.s)}</text>`;
+    const goalLine = `<line class="goal" x1="${left}" x2="${W - right + 8}" y1="${gy.toFixed(1)}" y2="${gy.toFixed(1)}"/><text x="${W - right + 14}" y="${(gy + 4).toFixed(1)}">Goal ${goal}</text>`;
+
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="group" aria-label="Points for the last 7 days">
+      <line class="base" x1="${left}" x2="${W - right + 8}" y1="${base}" y2="${base}"/>
+      ${bars}${goalLine}${todayVal}${labels}${hits}
+    </svg>`;
+  }
+
+  // Each day is a small copy of the Today ring: the gold arc is how far that day got.
+  const MINI_R = 17;
+  const MINI_C = 2 * Math.PI * MINI_R;
+  const miniRing = (p) =>
+    `<svg class="mini" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle class="mt" cx="20" cy="20" r="${MINI_R}"/>${
+      p > 0 ? `<circle class="mf" cx="20" cy="20" r="${MINI_R}" transform="rotate(-90 20 20)" stroke-dasharray="${MINI_C.toFixed(2)}" stroke-dashoffset="${(MINI_C * (1 - p)).toFixed(2)}"/>` : ''
+    }</svg>`;
+
+  function calendarGrid(month, tk, first) {
+    const [y, m] = month.split('-').map(Number);
+    const startWd = new Date(y, m - 1, 1, 12).getDay();
+    const daysIn = new Date(y, m, 0).getDate();
+    let h = '<div class="cal">';
+    h += WD_LETTER.map((l) => `<span class="wd" aria-hidden="true">${l}</span>`).join('');
+    for (let i = 0; i < startWd; i++) h += '<span aria-hidden="true"></span>';
+    for (let i = 1; i <= daysIn; i++) {
+      const k = `${month}-${pad(i)}`;
+      const today = k === tk ? ' today' : '';
+      if (k > tk) {
+        h += `<span class="cal-day future" aria-hidden="true">${i}</span>`;
+        continue;
+      }
+      const s = scoreOf(k);
+      const full = isFull(k);
+      const p = Math.max(0, Math.min(1, s / goalFor(k)));
+      const tracked = k >= first;
+      const cls = full ? 'full' : tracked ? 'prog' : 'before';
+      const label = `${fmtLong(k)}: ${fmtScore(s)} points${full ? ', full day' : ''}`;
+      h += `<button type="button" class="cal-day ${cls}${today}" data-action="open-day" data-key="${k}" aria-label="${esc(label)}">${!full && tracked ? miniRing(p) : ''}<span class="num">${i}</span></button>`;
+    }
+    return h + '</div>';
+  }
+
+  const legendHTML = () =>
+    `<div class="legend" aria-hidden="true"><span class="sw-ring">${miniRing(0.62)}</span><span>Progress toward ${state.settings.goal}</span><span class="gap"></span><span class="sw full"></span><span>Full day</span></div>`;
+
+  function topTasksSection(month) {
+    const counts = new Map();
+    let slips = 0;
+    let slipPts = 0;
+    for (const [k, d] of Object.entries(state.days)) {
+      if (!k.startsWith(month)) continue;
+      for (const e of d.log) {
+        if (e.p < 0) {
+          slips++;
+          slipPts += e.p;
+          continue;
+        }
+        const cur = counts.get(e.id) || { name: e.n, n: 0 };
+        cur.n++;
+        const t = findTask(e.id);
+        if (t) cur.name = t.name;
+        counts.set(e.id, cur);
+      }
+    }
+    const top = [...counts.values()].sort((a, b) => b.n - a.n).slice(0, 5);
+    const mName = monthLabel(month);
+    let h = `<section class="group"><div class="group-head static"><span>Most done in ${esc(mName)}</span></div>`;
+    h += top.length
+      ? `<ul class="list">${top.map((r) => `<li class="rank-row"><span>${esc(r.name)}</span><span class="n" aria-label="${r.n} times">${r.n}×</span></li>`).join('')}</ul>`
+      : `<div class="list"><p class="empty">Nothing logged in ${esc(mName)} yet. Your history fills in as you check things off.</p></div>`;
+    if (slips) h += `<p class="slip-line">Slip-ups logged this month: ${slips}, for ${fmtPts(slipPts)} points.</p>`;
+    return h + '</section>';
+  }
+
+  function renderHistory() {
+    const tk = todayKey();
+    const curMonth = tk.slice(0, 7);
+    const first = firstKey();
+    const firstMonth = first.slice(0, 7);
+    if (!ui.month || ui.month > curMonth) ui.month = curMonth;
+    if (ui.month < firstMonth) ui.month = firstMonth;
+    const month = ui.month;
+    const cur = currentStreak();
+    const best = bestStreak();
+    const ms = monthSummary(month, first, tk);
+    const avg = recentAverage(first, tk);
+
+    let h = `<header class="screen-head"><h1 class="screen-title">History</h1></header>`;
+    h += `<section class="stats" aria-label="Summary">
+      ${stat('Current streak', cur, cur === 1 ? 'day' : 'days')}
+      ${stat('Best streak', best, best === 1 ? 'day' : 'days')}
+      ${stat(`Full days in ${monthLabel(month)}`, ms.full, `of ${ms.elapsed}`)}
+      ${stat('Average, last 7 days', avg === null ? 'None yet' : fmtScore(avg), avg === null ? '' : 'points')}
+    </section>`;
+    h += `<section class="group"><div class="group-head static"><span>Last 7 days</span></div><div class="chart-wrap">${weekChart(tk)}</div></section>`;
+    h += `<section class="group">
+      <div class="cal-head"><h2 class="cal-title">${esc(monthLabel(month, true))}</h2>
+        <div class="cal-nav">
+          <button type="button" data-action="month" data-dir="-1" aria-label="Previous month"${month <= firstMonth ? ' disabled' : ''}>${ICON.left}</button>
+          <button type="button" data-action="month" data-dir="1" aria-label="Next month"${month >= curMonth ? ' disabled' : ''}>${ICON.right}</button>
+        </div>
+      </div>
+      <div class="cal-panel">${calendarGrid(month, tk, first)}${legendHTML()}</div>
+      <p class="caption">Tap a day or a bar to see what you did.</p>
+    </section>`;
+    h += topTasksSection(month);
+    view.innerHTML = h;
+    const avgVal = view.querySelector('.stat:nth-child(4) .val');
+    if (avg === null && avgVal) avgVal.style.fontSize = '20px';
+  }
+
+  function openDaySheet(k) {
+    const d = getDay(k);
+    const s = scoreOf(k);
+    const g = goalFor(k);
+    const full = isFull(k);
+    const ms = mustStatus(k);
+    const agg = new Map();
+    if (d) {
+      for (const e of d.log) {
+        const a = agg.get(e.id) || { name: (findItem(k, e.id) || e).name || e.n, n: 0, p: 0 };
+        a.n++;
+        a.p += Number(e.p) || 0;
+        agg.set(e.id, a);
+      }
+    }
+    const rows = [...agg.values()];
+    const musts = ms.list.length
+      ? `<div class="musts"><span class="musts-label">Must-dos</span>${ms.list
+          .map((m) => {
+            const done = countFor(d, m.id) > 0;
+            return `<span class="chip${done ? ' done' : ''}">${done ? ICON.check : ''}${esc(mustName(m))}</span>`;
+          })
+          .join('')}</div>`
+      : '';
+    const isToday = k === todayKey();
+    openSheet(
+      `<div class="grabber"></div>
+      <div class="sheet-top"><h2 class="sheet-title">${esc(fmtLong(k))}</h2>${closeBtn()}</div>
+      <div class="day-score"><span class="big">${fmtScore(s)}</span><span class="of">of ${g}</span>${full ? '<span class="badge-full">Full day</span>' : ''}</div>
+      ${musts}
+      ${rows.length
+        ? `<ul class="list">${rows.map((r) => `<li class="log-row"><span>${esc(r.name)}${r.n > 1 ? `<span class="x">×${r.n}</span>` : ''}</span><span class="pts${r.p < 0 ? ' neg' : ''}">${fmtPts(r.p)}</span></li>`).join('')}</ul>`
+        : `<p class="help top">Nothing was logged ${isToday ? 'yet today' : 'this day'}.</p>`}
+      ${d && d.note ? `<p class="note-view">${esc(d.note)}</p>` : ''}
+      <div class="sheet-actions"><button type="button" class="btn btn-quiet btn-block" data-action="edit-day" data-key="${k}">${isToday ? 'Go to today' : 'Edit this day'}</button></div>`,
+      null,
+      fmtLong(k)
+    );
+  }
+
+  function editDay(k) {
+    ui.viewKey = k === todayKey() ? null : k;
+    ui.tab = 'today';
+    closeSheet();
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- Tasks ---------- */
+
+  function whenLabel(t) {
+    if (t.when === 'school') return 'School days';
+    if (t.when === 'off') return 'Off days';
+    if (t.when === 'custom') {
+      if (t.days.length === 7) return 'Every day';
+      return t.days.slice().sort((a, b) => a - b).map((d) => WD_ABBR[d]).join(', ') || 'No days picked';
+    }
+    return 'Every day';
+  }
+
+  function manageRow(t, i, n) {
+    const when = whenLabel(t);
+    const tags = when === 'Every day' ? [] : [`<span class="tag">${esc(when)}</span>`];
+    if (t.repeat) tags.push(`<span class="tag">Up to ${t.max}× a day</span>`);
+    if (t.must) tags.push('<span class="tag must">Must-do</span>');
+    if (!t.active) tags.push('<span class="tag paused">Paused</span>');
+    const body = `<span class="tx"><span class="nm">${esc(t.name)}</span>${tags.length ? `<span class="tags">${tags.join('')}</span>` : ''}</span><span class="pts${t.pts < 0 ? ' neg' : ''}">${fmtPts(t.pts)}</span>`;
+    if (ui.reorder) {
+      return `<li class="mrow">${body}<span class="order-btns">
+        <button type="button" data-action="task-move" data-id="${esc(t.id)}" data-dir="-1" aria-label="Move ${esc(t.name)} up"${i === 0 ? ' disabled' : ''}>${ICON.up}</button>
+        <button type="button" data-action="task-move" data-id="${esc(t.id)}" data-dir="1" aria-label="Move ${esc(t.name)} down"${i === n - 1 ? ' disabled' : ''}>${ICON.down}</button>
+      </span></li>`;
+    }
+    return `<li><button type="button" class="mrow" data-action="edit-task" data-id="${esc(t.id)}">${body}${ICON.go}</button></li>`;
+  }
+
+  function renderTasks() {
+    let h = `<header class="screen-head"><h1 class="screen-title">Tasks</h1><div class="head-actions">
+      <button type="button" class="btn-sm" data-action="reorder">${ui.reorder ? 'Done' : 'Reorder'}</button>
+      ${ui.reorder ? '' : '<button type="button" class="btn-sm primary" data-action="new-task">New task</button>'}
+    </div></header>
+    <p class="lead">${ui.reorder ? 'Move tasks and categories up or down. Today lists them in this order.' : 'Tap a task to change its points, the days it shows up, or whether it repeats.'}</p>`;
+    state.categories.forEach((cat, ci) => {
+      const tasks = state.tasks.filter((t) => t.cat === cat.id);
+      const headSide = ui.reorder
+        ? `<span class="order-btns">
+            <button type="button" data-action="cat-move" data-id="${esc(cat.id)}" data-dir="-1" aria-label="Move ${esc(cat.name)} up"${ci === 0 ? ' disabled' : ''}>${ICON.up}</button>
+            <button type="button" data-action="cat-move" data-id="${esc(cat.id)}" data-dir="1" aria-label="Move ${esc(cat.name)} down"${ci === state.categories.length - 1 ? ' disabled' : ''}>${ICON.down}</button>
+          </span>`
+        : `<button type="button" class="link" data-action="edit-cat" data-id="${esc(cat.id)}" aria-label="Edit ${esc(cat.name)}">Edit</button>`;
+      h += `<section class="group"><div class="group-head static"><span>${esc(cat.name)}</span>${headSide}</div><ul class="list">`;
+      tasks.forEach((t, i) => { h += manageRow(t, i, tasks.length); });
+      if (!ui.reorder) h += `<li><button type="button" class="add-row" data-action="new-task" data-cat="${esc(cat.id)}">${ICON.plus}<span>Add a task to ${esc(cat.name)}</span></button></li>`;
+      h += '</ul></section>';
+    });
+    if (!ui.reorder) h += `<section class="group"><button type="button" class="btn btn-quiet btn-block" data-action="new-cat">Add a category</button></section>`;
+    view.innerHTML = h;
+  }
+
+  function moveTask(id, dir) {
+    const t = findTask(id);
+    if (!t) return;
+    const same = state.tasks.filter((x) => x.cat === t.cat);
+    const i = same.indexOf(t);
+    const j = i + dir;
+    if (j < 0 || j >= same.length) return;
+    const a = state.tasks.indexOf(t);
+    const b = state.tasks.indexOf(same[j]);
+    [state.tasks[a], state.tasks[b]] = [state.tasks[b], state.tasks[a]];
+    save();
+    renderTasks();
+    refocus(`[data-action="task-move"][data-id="${cssEsc(id)}"]`, dir);
+  }
+
+  function moveCat(id, dir) {
+    const arr = state.categories;
+    const i = arr.findIndex((c) => c.id === id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= arr.length) return;
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+    save();
+    renderTasks();
+    refocus(`[data-action="cat-move"][data-id="${cssEsc(id)}"]`, dir);
+  }
+
+  function refocus(sel, dir) {
+    const btns = view.querySelectorAll(sel);
+    const want = [...btns].find((b) => Number(b.dataset.dir) === dir && !b.disabled) || [...btns].find((b) => !b.disabled);
+    if (want) want.focus({ preventScroll: false });
+  }
+
+  function syncTodayEntries(task) {
+    const d = getDay(todayKey());
+    if (!d) return;
+    for (const e of d.log) {
+      if (e.id === task.id) {
+        e.n = task.name;
+        e.p = task.pts;
+        e.c = task.cat;
+      }
+    }
+  }
+
+  function bindToggle(el, onChange) {
+    el.addEventListener('click', () => {
+      const on = el.getAttribute('aria-checked') !== 'true';
+      el.setAttribute('aria-checked', String(on));
+      onChange(on);
+    });
+  }
+
+  const stepBtn = (forId, step, label) =>
+    `<button type="button" data-step="${step}" data-for="${forId}" aria-label="${esc(label)}">${step < 0 ? ICON.minus : ICON.plus}</button>`;
+
+  const switchRow = (id, title, help, on, extra = '') =>
+    `<div class="switch-row"><div><div class="sw-title" id="${id}-l">${esc(title)}</div>${help ? `<div class="help">${esc(help)}</div>` : ''}</div>
+      <button type="button" class="toggle" role="switch" id="${id}" aria-checked="${on}" aria-labelledby="${id}-l"${extra}></button></div>`;
+
+  function openTaskSheet(id, catId) {
+    const existing = id ? findTask(id) : null;
+    const t = existing ? clone(existing) : T('t-' + uid(), catId || state.categories[0].id, '', 5);
+    let sign = t.pts < 0 ? -1 : 1;
+    const amount = Math.abs(t.pts) || 5;
+    const whenOpts = [['every', 'Every day'], ['school', 'School days'], ['off', 'Off days'], ['custom', 'Pick days']];
+
+    openSheet(
+      `<div class="grabber"></div>
+      <div class="sheet-top"><h2 class="sheet-title">${existing ? 'Edit task' : 'New task'}</h2>${closeBtn()}</div>
+      <label class="field"><span class="lbl">Name</span><input class="input" id="f-name" value="${esc(t.name)}" maxlength="60" placeholder="Read a book (20 min)" autocomplete="off" enterkeyhint="done"${existing ? '' : ' autofocus'}></label>
+      <div class="field"><span class="lbl-text">Points</span>
+        <div class="seg sign" id="f-sign" role="group" aria-label="Earn or lose points">
+          <button type="button" data-v="1" aria-pressed="${sign > 0}">Earns points</button>
+          <button type="button" data-v="-1" aria-pressed="${sign < 0}">Loses points</button>
+        </div>
+        <div class="stepper mt10">${stepBtn('f-pts', -1, 'Fewer points')}<input class="input" id="f-pts" inputmode="numeric" pattern="[0-9]*" value="${amount}" data-min="1" data-max="${MAX_PTS}" aria-label="Points">${stepBtn('f-pts', 1, 'More points')}</div>
+      </div>
+      <label class="field"><span class="lbl">Category</span><select class="input" id="f-cat">${state.categories.map((c) => `<option value="${esc(c.id)}"${c.id === t.cat ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      <div class="field"><span class="lbl-text">Shows up on</span>
+        <div class="seg" id="f-when" role="group" aria-label="Shows up on">${whenOpts.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${t.when === v}">${l}</button>`).join('')}</div>
+        <div class="seg days" id="f-days" role="group" aria-label="Days"${t.when === 'custom' ? '' : ' hidden'}>${WD_LETTER.map((l, i) => `<button type="button" data-d="${i}" aria-pressed="${t.days.includes(i)}" aria-label="${WD_NAME[i]}">${l}</button>`).join('')}</div>
+        <span class="help">School days and off days follow your settings. You can switch any single day on Today.</span>
+      </div>
+      ${switchRow('f-repeat', 'Can repeat', 'Tap it more than once a day for more points', t.repeat)}
+      <div class="field" id="f-max-wrap"${t.repeat ? '' : ' hidden'}><span class="lbl-text">Most times per day</span>
+        <div class="stepper">${stepBtn('f-max', -1, 'Fewer times')}<input class="input" id="f-max" inputmode="numeric" pattern="[0-9]*" value="${t.max || 3}" data-min="2" data-max="20" aria-label="Most times per day">${stepBtn('f-max', 1, 'More times')}</div>
+      </div>
+      ${switchRow('f-must', 'Must-do', 'A day only counts as full once this is done', t.must)}
+      ${switchRow('f-active', 'Show on Today', 'Turn this off to pause the task without deleting it', t.active)}
+      <label class="field"><span class="lbl">Note (optional)</span><input class="input" id="f-note" value="${esc(t.note)}" maxlength="80" placeholder="Shown under the name" autocomplete="off" enterkeyhint="done"></label>
+      <p class="form-error" id="f-err" role="alert" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-primary btn-block" id="f-save">${existing ? 'Save changes' : 'Add task'}</button>
+        ${existing ? '<button type="button" class="btn btn-danger btn-block" id="f-del">Delete task</button>' : ''}
+      </div>`,
+      (sheet) => {
+        const q = (s) => $(s, sheet);
+        q('#f-sign').addEventListener('click', (e) => {
+          const b = e.target.closest('button');
+          if (!b) return;
+          sign = Number(b.dataset.v);
+          for (const x of q('#f-sign').children) x.setAttribute('aria-pressed', String(x === b));
+        });
+        q('#f-when').addEventListener('click', (e) => {
+          const b = e.target.closest('button');
+          if (!b) return;
+          t.when = b.dataset.v;
+          for (const x of q('#f-when').children) x.setAttribute('aria-pressed', String(x === b));
+          q('#f-days').hidden = t.when !== 'custom';
+        });
+        q('#f-days').addEventListener('click', (e) => {
+          const b = e.target.closest('button');
+          if (!b) return;
+          const day = Number(b.dataset.d);
+          const on = b.getAttribute('aria-pressed') !== 'true';
+          b.setAttribute('aria-pressed', String(on));
+          t.days = on ? [...new Set([...t.days, day])] : t.days.filter((x) => x !== day);
+        });
+        bindToggle(q('#f-repeat'), (v) => { t.repeat = v; q('#f-max-wrap').hidden = !v; });
+        bindToggle(q('#f-must'), (v) => { t.must = v; });
+        bindToggle(q('#f-active'), (v) => { t.active = v; });
+        for (const inp of sheet.querySelectorAll('#f-name, #f-note')) {
+          inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+        }
+
+        q('#f-save').addEventListener('click', () => {
+          const err = q('#f-err');
+          const fail = (m) => { err.textContent = m; err.hidden = false; };
+          const name = q('#f-name').value.trim();
+          const amt = parseInt(q('#f-pts').value, 10);
+          const max = parseInt(q('#f-max').value, 10);
+          if (!name) return fail('Give the task a name.');
+          if (!Number.isFinite(amt) || amt < 1 || amt > MAX_PTS) return fail(`Points must be a whole number from 1 to ${MAX_PTS}.`);
+          if (t.when === 'custom' && !t.days.length) return fail('Pick at least one day.');
+          if (t.repeat && (!Number.isFinite(max) || max < 2 || max > 20)) return fail('Most times per day must be from 2 to 20.');
+          t.name = name.slice(0, 60);
+          t.pts = sign * amt;
+          t.cat = q('#f-cat').value;
+          t.note = q('#f-note').value.trim().slice(0, 80);
+          if (t.repeat) t.max = max;
+          if (existing) {
+            Object.assign(existing, t);
+            syncTodayEntries(existing);
+          } else {
+            state.tasks.push(t);
+          }
+          save();
+          closeSheet();
+          render();
+          toast(existing ? 'Task saved' : 'Task added');
+          return undefined;
+        });
+
+        const del = q('#f-del');
+        if (del) {
+          del.addEventListener('click', () => {
+            if (!del.classList.contains('armed')) {
+              del.classList.add('armed');
+              del.textContent = 'Tap again to delete';
+              return;
+            }
+            const idx = state.tasks.indexOf(existing);
+            const d = getDay(todayKey());
+            const removed = d ? d.log.filter((e) => e.id === existing.id) : [];
+            state.tasks.splice(idx, 1);
+            if (d) d.log = d.log.filter((e) => e.id !== existing.id);
+            save();
+            closeSheet();
+            render();
+            toast(`Deleted ${existing.name}`, {
+              label: 'Undo',
+              run: () => {
+                state.tasks.splice(Math.min(idx, state.tasks.length), 0, existing);
+                if (d) d.log.push(...removed);
+                save();
+                render();
+              },
+            });
+          });
+        }
+      },
+      existing ? 'Edit task' : 'New task'
+    );
+  }
+
+  function openCatSheet(id) {
+    const cat = id ? state.categories.find((c) => c.id === id) : null;
+    const count = cat ? state.tasks.filter((t) => t.cat === cat.id).length : 0;
+    openSheet(
+      `<div class="grabber"></div>
+      <div class="sheet-top"><h2 class="sheet-title">${cat ? 'Edit category' : 'New category'}</h2>${closeBtn()}</div>
+      <label class="field"><span class="lbl">Name</span><input class="input" id="c-name" value="${esc(cat ? cat.name : '')}" maxlength="40" placeholder="Music" autocomplete="off" enterkeyhint="done"${cat ? '' : ' autofocus'}></label>
+      <p class="form-error" id="c-err" role="alert" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-primary btn-block" id="c-save">${cat ? 'Save changes' : 'Add category'}</button>
+        ${cat ? (count ? `<p class="help">To delete this category, move or delete its ${count} ${count === 1 ? 'task' : 'tasks'} first.</p>` : '<button type="button" class="btn btn-danger btn-block" id="c-del">Delete category</button>') : ''}
+      </div>`,
+      (sheet) => {
+        const go = () => {
+          const name = $('#c-name', sheet).value.trim();
+          if (!name) {
+            const err = $('#c-err', sheet);
+            err.textContent = 'Give the category a name.';
+            err.hidden = false;
+            return;
+          }
+          if (cat) cat.name = name.slice(0, 40);
+          else state.categories.push({ id: 'c-' + uid(), name: name.slice(0, 40) });
+          save();
+          closeSheet();
+          render();
+        };
+        $('#c-save', sheet).addEventListener('click', go);
+        $('#c-name', sheet).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+        const del = $('#c-del', sheet);
+        if (del) {
+          del.addEventListener('click', () => {
+            if (state.categories.length <= 1) return;
+            state.categories = state.categories.filter((c) => c.id !== cat.id);
+            save();
+            closeSheet();
+            render();
+            toast(`Deleted ${cat.name}`);
+          });
+        }
+      },
+      cat ? 'Edit category' : 'New category'
+    );
+  }
+
+  /* ---------- Settings ---------- */
+
+  function installCopy() {
+    if (isIOS) return 'In Safari, tap the Share button, then Add to Home Screen. Open Full Day from that icon from then on, because Safari keeps a separate copy of your data.';
+    return 'In Chrome, open the menu and choose Install app or Add to Home screen.';
+  }
+
+  function renderSettings() {
+    const s = state.settings;
+    const last = s.lastBackup ? fmtFull(keyOf(new Date(s.lastBackup))) : 'never';
+    let h = `<header class="screen-head"><h1 class="screen-title">Settings</h1></header>`;
+
+    h += `<section class="group"><div class="group-head static"><span>Your day</span></div><div class="panel">
+      <label class="field"><span class="lbl">Your name</span><input class="input" id="s-name" value="${esc(s.name)}" maxlength="30" autocomplete="given-name" enterkeyhint="done"></label>
+      <div class="field"><span class="lbl-text">Points for a full day</span>
+        <div class="stepper">${stepBtn('s-goal', -5, 'Lower the goal')}<input class="input" id="s-goal" inputmode="numeric" pattern="[0-9]*" value="${s.goal}" data-min="10" data-max="1000" aria-label="Points for a full day">${stepBtn('s-goal', 5, 'Raise the goal')}</div>
+      </div>
+      <label class="field"><span class="lbl">New day starts at</span>
+        <select class="input" id="s-start">${[0, 1, 2, 3, 4, 5].map((x) => `<option value="${x}"${x === s.dayStartHour ? ' selected' : ''}>${x === 0 ? 'Midnight' : `${x}:00 AM`}</option>`).join('')}</select>
+        <span class="help">Anything you check off before then still counts for the day before.</span>
+      </label>
+      <div class="field"><span class="lbl-text">School days</span>
+        <div class="seg days" role="group" aria-label="School days">${WD_LETTER.map((l, i) => `<button type="button" data-action="school-day" data-d="${i}" aria-pressed="${s.schoolDays.includes(i)}" aria-label="${WD_NAME[i]}">${l}</button>`).join('')}</div>
+        <span class="help">On a break or a day off school? Tap the School day button on Today to switch just that day.</span>
+      </div>
+    </div></section>`;
+
+    h += `<section class="group"><div class="group-head static"><span>Feel</span></div><div class="panel">
+      ${switchRow('s-haptics', 'Haptic tap', 'A light tap when you check something off, on phones that support it', s.haptics, ' data-action="setting-toggle" data-key="haptics"')}
+      ${switchRow('s-celebrate', 'Celebrate a full day', 'A quick glow when you reach your goal', s.celebrate, ' data-action="setting-toggle" data-key="celebrate"')}
+    </div></section>`;
+
+    h += `<section class="group"><div class="group-head static"><span>Backup</span></div><div class="panel">
+      <p class="help">Your history is saved on this phone only. Save a backup every few weeks, to Files or your email, so a lost phone or a deleted icon can't wipe it.</p>
+      <p class="meta">Last backup: ${esc(last)}</p>
+      <div class="btn-stack">
+        <button type="button" class="btn btn-primary btn-block" data-action="export">Save a backup</button>
+        <button type="button" class="btn btn-quiet btn-block" data-action="import">Restore from a backup</button>
+      </div>
+      <input type="file" id="import-file" accept="application/json,.json" hidden>
+    </div></section>`;
+
+    if (!isStandalone()) {
+      h += `<section class="group"><div class="group-head static"><span>Home screen</span></div><div class="panel">
+        <p class="help">${esc(installCopy())}</p>
+        ${installEvent ? '<div class="btn-stack"><button type="button" class="btn btn-quiet btn-block" data-action="install">Install app</button></div>' : ''}
+      </div></section>`;
+    }
+
+    h += `<section class="group"><div class="group-head static"><span>Start over</span></div><div class="panel">
+      <div class="btn-stack">
+        <button type="button" class="btn btn-quiet btn-block" data-action="reset-tasks">Reset tasks to the starter list</button>
+        <button type="button" class="btn btn-danger btn-block" data-action="erase">Erase everything</button>
+      </div>
+      <p class="help">Resetting tasks keeps your history. Erasing deletes your tasks and your history from this phone.</p>
+    </div></section>`;
+
+    h += `<p class="foot">Full Day ${APP_VERSION}. Tracking since ${esc(fmtFull(firstKey()))}.</p>`;
+    view.innerHTML = h;
+  }
+
+  async function exportBackup() {
+    flushNote();
+    const json = JSON.stringify({ app: 'full-day', version: APP_VERSION, exportedAt: new Date().toISOString(), data: state }, null, 2);
+    const name = `full-day-backup-${todayKey()}.json`;
+    const markDone = () => {
+      state.settings.lastBackup = Date.now();
+      save();
+      if (ui.tab === 'settings') renderSettings();
+      toast('Backup saved');
+    };
+    let file = null;
+    try { file = new File([json], name, { type: 'application/json' }); } catch (e) { file = null; }
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: 'Full Day backup' });
+        markDone();
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
+    try {
+      const blob = file || new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      markDone();
+    } catch (e) {
+      toast("Couldn't save the backup on this device");
+    }
+  }
+
+  function handleImport(input) {
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      let data = null;
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        data = parsed && parsed.app === 'full-day' && parsed.data ? parsed.data : parsed;
+      } catch (e) {
+        data = null;
+      }
+      if (!data || !Array.isArray(data.tasks) || !data.days || typeof data.days !== 'object') {
+        toast("That file isn't a Full Day backup");
+        return;
+      }
+      const dayCount = Object.values(data.days).filter((d) => d && Array.isArray(d.log) && d.log.length).length;
+      confirmSheet({
+        title: 'Restore this backup?',
+        body: `This replaces everything on this phone with the backup: ${dayCount} ${dayCount === 1 ? 'day' : 'days'} of history and ${data.tasks.length} tasks.`,
+        confirm: 'Replace with backup',
+        danger: true,
+        onConfirm: () => {
+          state = migrate(data);
+          save();
+          ui.viewKey = null;
+          ui.month = null;
+          render();
+          toast('Backup restored');
+        },
+      });
+    };
+    reader.onerror = () => toast("Couldn't read that file");
+    reader.readAsText(file);
+  }
+
+  function confirmSheet({ title, body, confirm, danger, onConfirm }) {
+    openSheet(
+      `<div class="grabber"></div>
+      <div class="sheet-top"><h2 class="sheet-title">${esc(title)}</h2>${closeBtn()}</div>
+      <p class="help top">${esc(body)}</p>
+      <div class="sheet-actions">
+        <button type="button" class="btn ${danger ? 'btn-danger armed' : 'btn-primary'} btn-block" id="c-yes">${esc(confirm)}</button>
+        <button type="button" class="btn btn-quiet btn-block" data-action="close-sheet">Cancel</button>
+      </div>`,
+      (sheet) => {
+        $('#c-yes', sheet).addEventListener('click', () => {
+          closeSheet();
+          onConfirm();
+        });
+      },
+      title
+    );
+  }
+
+  async function promptInstall() {
+    if (!installEvent) return;
+    const ev = installEvent;
+    installEvent = null;
+    try {
+      ev.prompt();
+      await ev.userChoice;
+    } catch (e) {
+      /* ignore */
+    }
+    render();
+  }
+
+  /* ---------- Sheets ---------- */
+
+  const closeBtn = () => `<button type="button" class="sheet-close" data-action="close-sheet" aria-label="Close">${ICON.close}</button>`;
+  let lastFocus = null;
+
+  function openSheet(html, mount, label) {
+    const root = document.getElementById('sheet-root');
+    root.classList.remove('open');
+    root.innerHTML = `<div class="scrim" data-action="close-sheet"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(label || 'Dialog')}" tabindex="-1">${html}</div>`;
+    document.documentElement.classList.add('sheet-lock');
+    const sheet = root.querySelector('.sheet');
+    lastFocus = document.activeElement;
+    if (mount) mount(sheet);
+    sheet.getBoundingClientRect();
+    requestAnimationFrame(() => root.classList.add('open'));
+    setTimeout(() => {
+      const auto = sheet.querySelector('[autofocus]');
+      if (auto && !isIOS) auto.focus({ preventScroll: true });
+      else sheet.focus({ preventScroll: true });
+    }, 60);
+  }
+
+  function closeSheet(immediate) {
+    const root = document.getElementById('sheet-root');
+    if (!root.firstChild) return;
+    root.classList.remove('open');
+    document.documentElement.classList.remove('sheet-lock');
+    if (immediate) {
+      root.innerHTML = '';
+      return;
+    }
+    setTimeout(() => {
+      if (!root.classList.contains('open')) root.innerHTML = '';
+    }, 300);
+    if (lastFocus && document.body.contains(lastFocus) && lastFocus.focus) lastFocus.focus({ preventScroll: true });
+  }
+
+  /* ---------- Events ---------- */
+
+  function stepInput(btn) {
+    const inp = document.getElementById(btn.dataset.for);
+    if (!inp) return;
+    const min = inp.dataset.min !== undefined ? Number(inp.dataset.min) : -Infinity;
+    const max = inp.dataset.max !== undefined ? Number(inp.dataset.max) : Infinity;
+    let v = parseInt(inp.value, 10);
+    if (!Number.isFinite(v)) v = Number.isFinite(min) ? min : 0;
+    v = Math.min(max, Math.max(min, v + Number(btn.dataset.step)));
+    inp.value = String(v);
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function switchTab(tab) {
+    if (tab === 'today') ui.viewKey = null;
+    if (tab !== 'tasks') ui.reorder = false;
+    if (tab === 'history' && ui.tab !== 'history') ui.month = null;
+    flushNote();
+    ui.tab = tab;
+    closeSheet(true);
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  document.addEventListener('click', (e) => {
+    const stepper = e.target.closest('[data-step]');
+    if (stepper) {
+      stepInput(stepper);
+      return;
+    }
+    const el = e.target.closest('[data-action]');
+    if (!el || el.disabled) return;
+    const { action, id } = el.dataset;
+    switch (action) {
+      case 'tab': switchTab(el.dataset.tab); break;
+      case 'log': doLog(id); break;
+      case 'unlog': doUnlog(id); break;
+      case 'toggle-type': toggleType(); break;
+      case 'collapse': toggleCollapse(id, el); break;
+      case 'more':
+        ui.moreOpen = !ui.moreOpen;
+        el.closest('.group').classList.toggle('collapsed', !ui.moreOpen);
+        el.setAttribute('aria-expanded', String(ui.moreOpen));
+        break;
+      case 'add-extra': openExtraSheet(); break;
+      case 'remove-extra': removeExtra(id); break;
+      case 'back-today':
+        ui.viewKey = null;
+        renderToday();
+        window.scrollTo(0, 0);
+        break;
+      case 'hide-install':
+        state.prefs.hideInstall = true;
+        save();
+        render();
+        break;
+      case 'install': promptInstall(); break;
+      case 'month':
+        ui.month = shiftMonthKey(ui.month || todayKey().slice(0, 7), Number(el.dataset.dir));
+        renderHistory();
+        break;
+      case 'open-day': openDaySheet(el.dataset.key); break;
+      case 'edit-day': editDay(el.dataset.key); break;
+      case 'reorder':
+        ui.reorder = !ui.reorder;
+        renderTasks();
+        break;
+      case 'new-task': openTaskSheet(null, el.dataset.cat); break;
+      case 'edit-task': openTaskSheet(id); break;
+      case 'task-move': moveTask(id, Number(el.dataset.dir)); break;
+      case 'cat-move': moveCat(id, Number(el.dataset.dir)); break;
+      case 'edit-cat': openCatSheet(id); break;
+      case 'new-cat': openCatSheet(null); break;
+      case 'setting-toggle': {
+        const key = el.dataset.key;
+        state.settings[key] = !state.settings[key];
+        el.setAttribute('aria-checked', String(state.settings[key]));
+        save();
+        if (key === 'haptics' && state.settings.haptics) haptic();
+        break;
+      }
+      case 'school-day': {
+        const d = Number(el.dataset.d);
+        const set = new Set(state.settings.schoolDays);
+        if (set.has(d)) set.delete(d);
+        else set.add(d);
+        state.settings.schoolDays = [...set].sort((a, b) => a - b);
+        el.setAttribute('aria-pressed', String(set.has(d)));
+        save();
+        break;
+      }
+      case 'export': exportBackup(); break;
+      case 'import': {
+        const inp = document.getElementById('import-file');
+        if (inp) inp.click();
+        break;
+      }
+      case 'reset-tasks':
+        confirmSheet({
+          title: 'Reset your tasks?',
+          body: 'Your task list goes back to the starter list. Your history and notes stay.',
+          confirm: 'Reset tasks',
+          danger: false,
+          onConfirm: () => {
+            state.tasks = clone(STARTER_TASKS);
+            state.categories = clone(STARTER_CATEGORIES);
+            save();
+            render();
+            toast('Tasks reset');
+          },
+        });
+        break;
+      case 'erase':
+        confirmSheet({
+          title: 'Erase everything?',
+          body: 'This deletes your tasks, history, notes, and settings from this phone. Save a backup first if you might want them back.',
+          confirm: 'Erase everything',
+          danger: true,
+          onConfirm: () => {
+            state = freshState();
+            save();
+            ui.viewKey = null;
+            ui.ringKey = null;
+            ui.tab = 'today';
+            render();
+            toast('Everything was erased');
+          },
+        });
+        break;
+      case 'close-sheet': closeSheet(); break;
+      default: break;
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.getElementById('sheet-root').firstChild) {
+      closeSheet();
+      return;
+    }
+    const t = e.target;
+    if ((e.key === 'Enter' || e.key === ' ') && t instanceof SVGElement && t.getAttribute('role') === 'button') {
+      e.preventDefault();
+      t.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    }
+  });
+
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.id === 'day-note') queueNote(currentKey(), t.value);
+    else if (t.id === 's-name') {
+      state.settings.name = t.value.trim().slice(0, 30);
+      saveSoon();
+    }
+  });
+
+  document.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.id === 's-goal') {
+      const v = clampInt(t.value, 10, 1000, state.settings.goal);
+      t.value = String(v);
+      if (v !== state.settings.goal) {
+        state.settings.goal = v;
+        save();
+      }
+    } else if (t.id === 's-start') {
+      state.settings.dayStartHour = clampInt(t.value, 0, 5, 3);
+      ui.viewKey = null;
+      lastToday = todayKey();
+      save();
+      toast(state.settings.dayStartHour === 0 ? 'New days start at midnight' : `New days start at ${state.settings.dayStartHour}:00 AM`);
+    } else if (t.id === 'import-file') {
+      handleImport(t);
+    }
+  });
+
+  // Roll over to a new day while the app is open, or when it comes back from the background.
+  let lastToday = todayKey();
+  function checkRollover() {
+    const tk = todayKey();
+    if (tk === lastToday) return;
+    lastToday = tk;
+    flushNote();
+    if (ui.viewKey && ui.viewKey >= tk) ui.viewKey = null;
+    const active = document.activeElement;
+    if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) return;
+    render();
+  }
+  setInterval(checkRollover, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkRollover();
+    else {
+      flushNote();
+      clearTimeout(saveTimer);
+      save();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    flushNote();
+    save();
+  });
+
+  // If the app is open in two tabs, keep them in step instead of overwriting each other.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORE_KEY || !e.newValue) return;
+    try {
+      state = migrate(JSON.parse(e.newValue));
+    } catch (err) {
+      return;
+    }
+    const active = document.activeElement;
+    if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) return;
+    render();
+  });
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    installEvent = e;
+    if (ui.tab === 'today' || ui.tab === 'settings') render();
+  });
+  window.addEventListener('appinstalled', () => {
+    installEvent = null;
+    render();
+  });
+
+  /* ---------- Boot ---------- */
+
+  renderTabbar();
+  save(); // stores the starter list on first launch and tells us if storage works
+  render();
+
+  if (isStandalone() && navigator.storage && navigator.storage.persist) {
+    navigator.storage.persisted().then((p) => { if (!p) return navigator.storage.persist(); return p; }).catch(() => {});
+  }
+
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+})();
