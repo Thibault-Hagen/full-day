@@ -14,7 +14,9 @@ On Android, open it in Chrome and choose **Install app** from the menu.
 
 - **Today**: tap a task when you finish it. Repeatable tasks count each tap, up to their daily limit. The minus button takes one back.
 - **Slip-ups** take points away.
-- **Must-dos**: a day only counts as full when every must-do on that day's list is done, even if you're past 100.
+- **Must-dos**: a day only counts as full when every must-do on that day's list is done, even if you're past 100. Tap **Edit** next to the must-dos on Today (or **Must-dos** on the Tasks screen) to switch any task between must-do and optional.
+- **Your own tasks**: tap **Add a task to your list** on Today, or **New task** on the Tasks screen.
+- **Time periods**: give any task dates under **Time period**, like SIE study from Jan 1 for 2 months. It only shows up between those dates.
 - **School day / Off day**: tasks can show on every day, school days only, off days only, or days you pick. Tap the pill at the top of Today to switch a single day, like a break or a holiday.
 - **One-time tasks** show up on a single day only.
 - **History** shows your streaks, the last 7 days, and a calendar where full days light up. Tap any day to see it or fix it.

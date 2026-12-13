@@ -4,7 +4,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
   const STORE_KEY = 'fullday:v1';
   const SYNC_KEY = 'fullday:sync';
   const SYNC_FILE = 'full-day.json';
@@ -73,6 +73,8 @@
       must: !!o.must,
       active: o.active !== false,
       note: o.note || '',
+      start: o.start || '', // optional first day (YYYY-MM-DD) the task shows up
+      end: o.end || '', // optional last day it shows up
     };
   }
 
@@ -116,7 +118,7 @@
     T('ref', 'work', 'Ref a game', 15, { max: 4, note: 'Center or AR' }),
     T('outreach', 'work', 'Internship outreach', 10, { max: 3, note: 'Email or call one firm' }),
     T('apps', 'work', 'College or scholarship application (30 min)', 12, { max: 2 }),
-    T('sie', 'work', 'SIE study (30 min)', 10, { max: 3, active: false, note: 'Paused until January' }),
+    T('sie', 'work', 'SIE study (30 min)', 10, { max: 3, start: '2027-01-01', end: '2027-02-28' }),
     T('markets', 'work', 'Markets and investing research (15 min)', 4),
     T('fbla', 'work', 'FBLA prep (20 min)', 6),
     T('project', 'work', 'Side project (30 min)', 8, { max: 2, note: 'Coding, websites, LinkedIn projects' }),
@@ -174,6 +176,56 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
   };
 
+  const shortDate = (k) => parseKey(k).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const daysBetween = (a, b) => Math.round((parseKey(b) - parseKey(a)) / 86400000);
+
+  // "For 2 months" from Jan 1 runs through Feb 28: the day before the same date two months on.
+  function addMonthsKey(k, n) {
+    const start = parseKey(k);
+    const day = start.getDate();
+    const target = new Date(start.getFullYear(), start.getMonth() + n, 1, 12);
+    const daysIn = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+    if (day > daysIn) {
+      target.setDate(daysIn); // e.g. Jan 31 for 1 month ends on the last day of February
+      return keyOf(target);
+    }
+    target.setDate(day - 1);
+    return keyOf(target);
+  }
+
+  function rangeLabel(s, e) {
+    const thisYear = todayKey().slice(0, 4);
+    const fmt = (k, withYear) =>
+      parseKey(k).toLocaleDateString('en-US', withYear ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' });
+    if (s && e) return `${fmt(s, s.slice(0, 4) !== e.slice(0, 4))}–${fmt(e, e.slice(0, 4) !== thisYear || s.slice(0, 4) !== e.slice(0, 4))}`;
+    if (s) return `From ${fmt(s, s.slice(0, 4) !== thisYear)}`;
+    return `Until ${fmt(e, e.slice(0, 4) !== thisYear)}`;
+  }
+
+  function periodText(t) {
+    if (!t.start && !t.end) return null;
+    const tk = todayKey();
+    const range = rangeLabel(t.start, t.end);
+    if (t.end && t.end < tk) return { text: `${range}, ended`, ended: true };
+    if (t.start && t.start > tk) {
+      const n = daysBetween(tk, t.start);
+      return { text: `${range}, starts in ${n} ${n === 1 ? 'day' : 'days'}` };
+    }
+    return { text: range };
+  }
+
+  function periodSummary(s, e) {
+    const ok = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+    if (!ok(s) && !ok(e)) return 'Pick a start date, an end date, or both.';
+    if (ok(s) && ok(e)) {
+      if (e < s) return 'The end date is before the start date.';
+      const n = daysBetween(s, e) + 1;
+      return `Shows up ${rangeLabel(s, e)}, ${n} ${n === 1 ? 'day' : 'days'} in all. After that it hides itself.`;
+    }
+    if (ok(s)) return `Shows up ${rangeLabel(s, '').toLowerCase()} on, with no end date.`;
+    return `Shows up ${rangeLabel('', e).toLowerCase()}, then hides itself.`;
+  }
+
   // The day rolls over at settings.dayStartHour, so 1 AM homework still counts for "today".
   function todayKey() {
     const h = state.settings.dayStartHour || 0;
@@ -212,7 +264,13 @@
     n.must = !!t.must;
     n.active = t.active !== false;
     n.note = typeof t.note === 'string' ? t.note.slice(0, 120) : '';
+    n.start = isDayKey(t.start) ? t.start : '';
+    n.end = isDayKey(t.end) ? t.end : '';
+    if (n.start && n.end && n.end < n.start) [n.start, n.end] = [n.end, n.start];
     return n;
+  }
+  function isDayKey(v) {
+    return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
   }
 
   function normEntry(e) {
@@ -364,7 +422,11 @@
     return d && (d.type === 'school' || d.type === 'off') ? d.type : defaultType(k);
   };
 
+  // A task with dates only exists between its first and last day.
+  const inPeriod = (t, k) => (!t.start || k >= t.start) && (!t.end || k <= t.end);
+
   function showsOn(t, k) {
+    if (!inPeriod(t, k)) return false;
     switch (t.when) {
       case 'school': return dayType(k) === 'school';
       case 'off': return dayType(k) === 'off';
@@ -973,6 +1035,7 @@
     const sub = [];
     if (t.must) sub.push('<span class="must-label">Must-do</span>');
     if (t.note) sub.push(`<span>${esc(t.note)}</span>`);
+    if (t.end) sub.push(`<span>Until ${esc(shortDate(t.end))}</span>`);
     if (t.repeat) sub.push(t.max <= 8 ? `<span class="dots" aria-hidden="true">${'<i></i>'.repeat(t.max)}</span>` : '<span class="dots-text"></span>');
     let side = '';
     if (isExtra) {
@@ -1009,7 +1072,7 @@
     const type = dayType(k);
     const shown = shownTasks(k);
     const shownIds = new Set(shown.map((t) => t.id));
-    const others = state.tasks.filter((t) => t.active && !shownIds.has(t.id));
+    const others = state.tasks.filter((t) => t.active && !shownIds.has(t.id) && inPeriod(t, k));
     const d = getDay(k);
     const extras = d ? d.extras : [];
 
@@ -1032,6 +1095,7 @@
       const list = shown.filter((t) => t.cat === cat.id);
       if (list.length) main += groupHTML(cat, list);
     }
+    main += `<div class="add-list"><button type="button" class="btn btn-quiet btn-block" data-action="new-task">${ICON.plus}<span>Add a task to your list</span></button></div>`;
     main += `<section class="group" data-group="extra">
       <div class="group-head"><span class="group-title">${isToday ? 'Today only' : 'This day only'}</span><span class="group-meta"><span class="earned" data-sum="extra"></span></span></div>
       <div class="card"><ul class="list tl">${extras.map((x) => taskRow(x, true)).join('')}
@@ -1169,8 +1233,8 @@
             const done = countFor(d, m.id) > 0;
             return `<span class="must-chip${done ? ' done' : ''}"><span class="dot">${done ? ICON.check : ''}</span>${esc(mustName(m))}</span>`;
           })
-          .join('')}`
-      : '';
+          .join('')}<button type="button" class="musts-edit" data-action="edit-musts">Edit</button>`
+      : `<button type="button" class="musts-edit" data-action="edit-musts">Choose must-dos</button>`;
 
     document.body.style.setProperty('--glow', String(Math.min(1, 0.22 + p * 0.5 + (full ? 0.28 : 0)).toFixed(3)));
   }
@@ -1607,6 +1671,8 @@
     const meta = [];
     const when = whenLabel(t);
     if (when !== 'Every day') meta.push(esc(when));
+    const period = periodText(t);
+    if (period) meta.push(period.ended ? `<span class="paused-label">${esc(period.text)}</span>` : esc(period.text));
     if (t.repeat) meta.push(`up to ${t.max} a day`);
     if (t.must) meta.push('<span class="must-label">must-do</span>');
     if (!t.active) meta.push('<span class="paused-label">paused</span>');
@@ -1624,10 +1690,11 @@
 
   function renderTasks() {
     let h = `<div class="narrow"><header class="screen-head"><h1 class="screen-title">Tasks</h1><div class="head-actions">
+      ${ui.reorder ? '' : '<button type="button" class="btn-sm" data-action="edit-musts">Must-dos</button>'}
       <button type="button" class="btn-sm" data-action="reorder">${ui.reorder ? 'Done' : 'Reorder'}</button>
       ${ui.reorder ? '' : '<button type="button" class="btn-sm primary" data-action="new-task">New task</button>'}
     </div></header>
-    <p class="lead">${ui.reorder ? 'Move tasks and categories up or down. Today lists them in this order.' : 'Tap a task to change its points, the days it shows up, or whether it repeats.'}</p>`;
+    <p class="lead">${ui.reorder ? 'Move tasks and categories up or down. Today lists them in this order.' : 'Tap a task to change its points, whether it’s a must-do, the days it shows up, or the dates it runs.'}</p>`;
     state.categories.forEach((cat, ci) => {
       const tasks = state.tasks.filter((t) => t.cat === cat.id);
       const headSide = ui.reorder
@@ -1712,6 +1779,7 @@
     const t = existing ? clone(existing) : T('t-' + uid(), catId || state.categories[0].id, '', 5);
     let sign = t.pts < 0 ? -1 : 1;
     const amount = Math.abs(t.pts) || 5;
+    const hasDates = !!(t.start || t.end);
     const whenOpts = [['every', 'Every day'], ['school', 'School days'], ['off', 'Off days'], ['custom', 'Pick days']];
 
     openSheet(
@@ -1725,17 +1793,44 @@
         </div>
         <div class="stepper mt10">${stepBtn('f-pts', -1, 'Fewer points')}<input class="input" id="f-pts" inputmode="numeric" pattern="[0-9]*" value="${amount}" data-min="1" data-max="${MAX_PTS}" aria-label="Points">${stepBtn('f-pts', 1, 'More points')}</div>
       </div>
+      <div class="field" id="f-must-wrap"${sign < 0 ? ' hidden' : ''}><span class="lbl-text">Priority</span>
+        <div class="seg" id="f-must" role="group" aria-label="Optional or must-do">
+          <button type="button" data-v="0" aria-pressed="${!t.must}">Optional</button>
+          <button type="button" data-v="1" aria-pressed="${t.must}">Must-do</button>
+        </div>
+        <span class="help">A day only counts as full once every must-do on that day’s list is done. Optional tasks still earn points.</span>
+      </div>
       <label class="field"><span class="lbl">Category</span><select class="input" id="f-cat">${state.categories.map((c) => `<option value="${esc(c.id)}"${c.id === t.cat ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
       <div class="field"><span class="lbl-text">Shows up on</span>
         <div class="seg" id="f-when" role="group" aria-label="Shows up on">${whenOpts.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${t.when === v}">${l}</button>`).join('')}</div>
         <div class="seg days mt10" id="f-days" role="group" aria-label="Days"${t.when === 'custom' ? '' : ' hidden'}>${WD_LETTER.map((l, i) => `<button type="button" data-d="${i}" aria-pressed="${t.days.includes(i)}" aria-label="${WD_NAME[i]}">${l}</button>`).join('')}</div>
         <span class="help">School days and off days follow your settings. You can switch any single day on Today.</span>
       </div>
+      <div class="field"><span class="lbl-text">Time period</span>
+        <div class="seg" id="f-pmode" role="group" aria-label="Time period">
+          <button type="button" data-v="always" aria-pressed="${!hasDates}">Always</button>
+          <button type="button" data-v="dates" aria-pressed="${hasDates}">Set dates</button>
+        </div>
+        <div id="f-dates"${hasDates ? '' : ' hidden'}>
+          <div class="date-row mt10">
+            <label class="date-field"><span class="lbl">From</span><input class="input" type="date" id="f-start" value="${esc(t.start || todayKey())}"></label>
+            <label class="date-field"><span class="lbl">Until</span><input class="input" type="date" id="f-end" value="${esc(t.end)}"></label>
+          </div>
+          <div class="seg quick mt10" id="f-len" role="group" aria-label="How long">
+            <button type="button" data-days="7">1 week</button>
+            <button type="button" data-days="14">2 weeks</button>
+            <button type="button" data-months="1">1 month</button>
+            <button type="button" data-months="2">2 months</button>
+            <button type="button" data-months="3">3 months</button>
+            <button type="button" data-open="1">No end</button>
+          </div>
+          <span class="help" id="f-period-sum"></span>
+        </div>
+      </div>
       ${switchRow('f-repeat', 'Can repeat', 'Tap it more than once a day for more points', t.repeat)}
       <div class="field" id="f-max-wrap"${t.repeat ? '' : ' hidden'}><span class="lbl-text">Most times per day</span>
         <div class="stepper">${stepBtn('f-max', -1, 'Fewer times')}<input class="input" id="f-max" inputmode="numeric" pattern="[0-9]*" value="${t.max || 3}" data-min="2" data-max="20" aria-label="Most times per day">${stepBtn('f-max', 1, 'More times')}</div>
       </div>
-      ${switchRow('f-must', 'Must-do', 'A day only counts as full once this is done', t.must)}
       ${switchRow('f-active', 'Show on Today', 'Turn this off to pause the task without deleting it', t.active)}
       <label class="field"><span class="lbl">Note (optional)</span><input class="input" id="f-note" value="${esc(t.note)}" maxlength="80" placeholder="Shown under the name" autocomplete="off" enterkeyhint="done"></label>
       <p class="form-error" id="f-err" role="alert" hidden></p>
@@ -1750,7 +1845,40 @@
           if (!b) return;
           sign = Number(b.dataset.v);
           for (const x of q('#f-sign').children) x.setAttribute('aria-pressed', String(x === b));
+          q('#f-must-wrap').hidden = sign < 0; // a slip-up can't be a must-do
         });
+        q('#f-must').addEventListener('click', (e) => {
+          const b = e.target.closest('button');
+          if (!b) return;
+          t.must = b.dataset.v === '1';
+          for (const x of q('#f-must').children) x.setAttribute('aria-pressed', String(x === b));
+        });
+        let pmode = hasDates ? 'dates' : 'always';
+        const startEl = q('#f-start');
+        const endEl = q('#f-end');
+        const showSummary = () => { q('#f-period-sum').textContent = periodSummary(startEl.value, endEl.value); };
+        q('#f-pmode').addEventListener('click', (e) => {
+          const b = e.target.closest('button');
+          if (!b) return;
+          pmode = b.dataset.v;
+          for (const x of q('#f-pmode').children) x.setAttribute('aria-pressed', String(x === b));
+          q('#f-dates').hidden = pmode !== 'dates';
+          showSummary();
+        });
+        q('#f-len').addEventListener('click', (e) => {
+          const b = e.target.closest('button');
+          if (!b) return;
+          if (!isDayKey(startEl.value)) startEl.value = todayKey();
+          if (b.dataset.open) endEl.value = '';
+          else if (b.dataset.days) endEl.value = shiftKey(startEl.value, Number(b.dataset.days) - 1);
+          else endEl.value = addMonthsKey(startEl.value, Number(b.dataset.months));
+          showSummary();
+        });
+        for (const el of [startEl, endEl]) {
+          el.addEventListener('change', showSummary);
+          el.addEventListener('input', showSummary);
+        }
+        showSummary();
         q('#f-when').addEventListener('click', (e) => {
           const b = e.target.closest('button');
           if (!b) return;
@@ -1767,7 +1895,6 @@
           t.days = on ? [...new Set([...t.days, day])] : t.days.filter((x) => x !== day);
         });
         bindToggle(q('#f-repeat'), (v) => { t.repeat = v; q('#f-max-wrap').hidden = !v; });
-        bindToggle(q('#f-must'), (v) => { t.must = v; });
         bindToggle(q('#f-active'), (v) => { t.active = v; });
         for (const inp of sheet.querySelectorAll('#f-name, #f-note')) {
           inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
@@ -1782,6 +1909,19 @@
           if (!name) return fail('Give the task a name.');
           if (!Number.isFinite(amt) || amt < 1 || amt > MAX_PTS) return fail(`Points must be a whole number from 1 to ${MAX_PTS}.`);
           if (t.when === 'custom' && !t.days.length) return fail('Pick at least one day.');
+          if (pmode === 'dates') {
+            const s = startEl.value;
+            const en = endEl.value;
+            if ((s && !isDayKey(s)) || (en && !isDayKey(en))) return fail('Pick real dates for the time period.');
+            if (!s && !en) return fail('Pick a start date, an end date, or both. Or choose Always.');
+            if (s && en && en < s) return fail('The end date is before the start date.');
+            t.start = s;
+            t.end = en;
+          } else {
+            t.start = '';
+            t.end = '';
+          }
+          if (sign < 0) t.must = false;
           if (t.repeat && (!Number.isFinite(max) || max < 2 || max > 20)) return fail('Most times per day must be from 2 to 20.');
           t.name = name.slice(0, 60);
           t.pts = sign * amt;
@@ -1839,6 +1979,50 @@
         }
       },
       existing ? 'Edit task' : 'New task'
+    );
+  }
+
+  // One place to decide what a full day requires.
+  function openMustSheet() {
+    const groups = state.categories
+      .map((cat) => ({ cat, tasks: state.tasks.filter((t) => t.cat === cat.id && t.pts > 0) }))
+      .filter((g) => g.tasks.length);
+    const helpFor = (t) => {
+      const bits = [];
+      const when = whenLabel(t);
+      if (when !== 'Every day') bits.push(when);
+      const period = periodText(t);
+      if (period) bits.push(period.text);
+      if (!t.active) bits.push('paused');
+      return bits.join(', ');
+    };
+    openSheet(
+      `<div class="grabber"></div>
+      <div class="sheet-top"><h2 class="sheet-title">Must-dos</h2>${closeBtn()}</div>
+      <p class="help top">Switch on the tasks a full day can’t skip. Everything else is optional: it still earns points, it just isn’t required. A must-do only counts on the days it shows up.</p>
+      ${groups
+        .map(
+          (g) => `<div class="must-group"><div class="must-group-title">${esc(g.cat.name)}</div><div class="card"><ul class="list">${g.tasks
+            .map((t) => `<li class="srow switch">${switchRow(`m-${t.id}`, t.name, helpFor(t), t.must, ` data-must="${esc(t.id)}"`)}</li>`)
+            .join('')}</ul></div></div>`
+        )
+        .join('')}
+      <div class="sheet-actions"><button type="button" class="btn btn-primary btn-block" data-action="close-sheet">Done</button></div>`,
+      (sheet) => {
+        sheet.addEventListener('click', (e) => {
+          const tg = e.target.closest('[data-must]');
+          if (!tg) return;
+          const t = findTask(tg.dataset.must);
+          if (!t) return;
+          t.must = !t.must;
+          tg.setAttribute('aria-checked', String(t.must));
+          touchTasks();
+          save();
+          render();
+          haptic();
+        });
+      },
+      'Must-dos'
     );
   }
 
@@ -2264,6 +2448,7 @@
       case 'task-move': moveTask(id, Number(el.dataset.dir)); break;
       case 'cat-move': moveCat(id, Number(el.dataset.dir)); break;
       case 'edit-cat': openCatSheet(id); break;
+      case 'edit-musts': openMustSheet(); break;
       case 'new-cat': openCatSheet(null); break;
       case 'setting-toggle': {
         const key = el.dataset.key;
@@ -2473,8 +2658,24 @@
 
   /* ---------- Boot ---------- */
 
+  // One-time update for lists made before tasks had dates: the starter "SIE study" was
+  // paused until January; give it real dates (Jan 1 for 2 months) instead.
+  function upgradeStarterTasks() {
+    const t = state.tasks.find((x) => x.id === 'sie');
+    if (t && !t.active && t.note === 'Paused until January' && !t.start && !t.end) {
+      t.active = true;
+      t.note = '';
+      t.start = '2027-01-01';
+      t.end = '2027-02-28';
+      touchTasks();
+      return true;
+    }
+    return false;
+  }
+
   renderTabbar();
-  persist(); // stores the starter list on first launch and tells us if storage works
+  if (upgradeStarterTasks()) save();
+  else persist(); // stores the starter list on first launch and tells us if storage works
   render();
   if (syncCfg) syncNow(false);
 

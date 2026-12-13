@@ -1,11 +1,11 @@
 /* Full Day service worker: makes the app open offline and load instantly.
    Bump VERSION (and the ?v= numbers in index.html) whenever the app changes. */
-const VERSION = 'fullday-1.1.0';
+const VERSION = 'fullday-1.2.0';
 const CORE = [
   './',
   './index.html',
-  './styles.css?v=1.1.0',
-  './app.js?v=1.1.0',
+  './styles.css?v=1.2.0',
+  './app.js?v=1.2.0',
   './manifest.webmanifest',
   './fonts/archivo-latin-wdth-normal.woff2',
   './icons/favicon.svg',
