@@ -4,7 +4,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
   const STORE_KEY = 'fullday:v1';
   const SYNC_KEY = 'fullday:sync';
   const SYNC_FILE = 'full-day.json';
@@ -2091,17 +2091,6 @@
     const last = state.prefs.lastBackup ? fmtFull(keyOf(new Date(state.prefs.lastBackup))) : 'never';
     let h = `<div class="narrow"><header class="screen-head"><h1 class="screen-title">Settings</h1></header>`;
 
-    h += `<section class="group"><div class="group-head"><span class="group-title">Your day</span></div><div class="card"><ul class="list">
-      <li class="srow"><label class="label" for="s-name">Your name</label><input class="inline-input" id="s-name" value="${esc(s.name)}" maxlength="30" autocomplete="given-name" enterkeyhint="done" placeholder="Name"></li>
-      <li class="srow"><span class="label" id="s-goal-l">Full day at</span>
-        <span class="mini-stepper">${stepBtn('s-goal', -5, 'Lower the goal')}<input id="s-goal" inputmode="numeric" pattern="[0-9]*" value="${s.goal}" data-min="10" data-max="1000" aria-labelledby="s-goal-l">${stepBtn('s-goal', 5, 'Raise the goal')}</span></li>
-      <li class="srow"><label class="label" for="s-start">New day starts</label>
-        <select class="inline-select" id="s-start">${[0, 1, 2, 3, 4, 5].map((x) => `<option value="${x}"${x === s.dayStartHour ? ' selected' : ''}>${x === 0 ? 'Midnight' : `${x}:00 AM`}</option>`).join('')}</select></li>
-      <li class="srow stack"><span class="label">School days</span>
-        <div class="seg days" role="group" aria-label="School days">${WD_LETTER.map((l, i) => `<button type="button" data-action="school-day" data-d="${i}" aria-pressed="${s.schoolDays.includes(i)}" aria-label="${WD_NAME[i]}">${l}</button>`).join('')}</div></li>
-    </ul></div>
-    <p class="footnote">Check-offs before the new day starts count for the day before. On a break or a day off school, switch that day to Off on Today.</p></section>`;
-
     h += `<section class="group"><div class="group-head"><span class="group-title">Sync</span></div><div class="card"><ul class="list">`;
     if (!syncCfg) {
       h += `<li class="srow stack"><div><div class="label">Keep your Mac and phone on one meter</div><div class="help">Your meter saves to a private GitHub repo, so every device you connect shows the same day.</div></div></li>
@@ -2115,6 +2104,17 @@
         <li><button type="button" class="row-btn danger" data-action="sync-off"><span>Turn off sync on this device</span></button></li>`;
     }
     h += `</ul></div><p class="footnote" id="sync-detail" hidden></p></section>`;
+
+    h += `<section class="group"><div class="group-head"><span class="group-title">Your day</span></div><div class="card"><ul class="list">
+      <li class="srow"><label class="label" for="s-name">Your name</label><input class="inline-input" id="s-name" value="${esc(s.name)}" maxlength="30" autocomplete="given-name" enterkeyhint="done" placeholder="Name"></li>
+      <li class="srow"><span class="label" id="s-goal-l">Full day at</span>
+        <span class="mini-stepper">${stepBtn('s-goal', -5, 'Lower the goal')}<input id="s-goal" inputmode="numeric" pattern="[0-9]*" value="${s.goal}" data-min="10" data-max="1000" aria-labelledby="s-goal-l">${stepBtn('s-goal', 5, 'Raise the goal')}</span></li>
+      <li class="srow"><label class="label" for="s-start">New day starts</label>
+        <select class="inline-select" id="s-start">${[0, 1, 2, 3, 4, 5].map((x) => `<option value="${x}"${x === s.dayStartHour ? ' selected' : ''}>${x === 0 ? 'Midnight' : `${x}:00 AM`}</option>`).join('')}</select></li>
+      <li class="srow stack"><span class="label">School days</span>
+        <div class="seg days" role="group" aria-label="School days">${WD_LETTER.map((l, i) => `<button type="button" data-action="school-day" data-d="${i}" aria-pressed="${s.schoolDays.includes(i)}" aria-label="${WD_NAME[i]}">${l}</button>`).join('')}</div></li>
+    </ul></div>
+    <p class="footnote">Check-offs before the new day starts count for the day before. On a break or a day off school, switch that day to Off on Today.</p></section>`;
 
     h += `<section class="group"><div class="group-head"><span class="group-title">Feel</span></div><div class="card"><ul class="list">
       <li class="srow switch">${switchRow('s-haptics', 'Haptic tap', 'A light tap when you check something off, on phones that support it', s.haptics, ' data-action="setting-toggle" data-key="haptics"')}</li>
@@ -2679,11 +2679,44 @@
   render();
   if (syncCfg) syncNow(false);
 
+  // Say so when the app has just updated itself.
+  try {
+    const prevVersion = localStorage.getItem('fullday:version');
+    if (prevVersion && prevVersion !== APP_VERSION) setTimeout(() => toast(`Updated to version ${APP_VERSION}`), 700);
+    localStorage.setItem('fullday:version', APP_VERSION);
+  } catch (e) {
+    /* ignore */
+  }
+
   if (isStandalone() && navigator.storage && navigator.storage.persist) {
     navigator.storage.persisted().then((p) => (p ? p : navigator.storage.persist())).catch(() => {});
   }
 
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    // Keep the app current: look for a new version whenever it comes to the front, and switch
+    // to it as soon as that's safe (never while a sheet is open or you're typing).
+    const hadController = !!navigator.serviceWorker.controller;
+    let updateReady = false;
+    const reloadWhenSafe = () => {
+      if (!updateReady) return;
+      const a = document.activeElement;
+      if (document.getElementById('sheet-root').firstChild || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+      updateReady = false;
+      flushNote();
+      persist();
+      location.reload();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) return; // first install: nothing older to switch from
+      updateReady = true;
+      reloadWhenSafe();
+    });
+    document.addEventListener('focusout', () => setTimeout(reloadWhenSafe, 0));
+    document.addEventListener('click', () => setTimeout(reloadWhenSafe, 350));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {});
+    });
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     });
