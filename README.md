@@ -22,7 +22,18 @@ On Android, open it in Chrome and choose **Install app** from the menu.
 
 ## Your data
 
-Everything is saved on your phone in the browser's local storage. Nothing is sent anywhere. Use **Settings > Save a backup** every few weeks, and **Restore from a backup** to move to a new phone.
+Everything is saved on the device in the browser's local storage. Without sync, nothing is sent anywhere. Use **Settings > Save a backup file** now and then, and **Restore from a backup file** to move to a new device.
+
+## Sync between your Mac and phone (optional)
+
+Sync keeps one meter across your devices by saving it to a **private** GitHub repo that only your key can open.
+
+1. Create a private repo named `full-day-data`.
+2. Create a fine-grained personal access token at github.com/settings/personal-access-tokens/new: set Expiration to the longest option, Repository access to only `full-day-data`, and Repository permissions → Contents to **Read and write**.
+3. In Full Day, open **Settings > Sync > Set up sync**, and paste the repo name and the token.
+4. On your other device, choose **Copy setup code** on the first one, then paste that code under **Set up sync** on the second.
+
+Each device pulls, merges, and pushes a single `full-day.json` file. Check-offs from both devices combine, unchecks carry over, and a one-time task checked on both devices counts once. The key is stored only on your devices, never in this repo.
 
 ## Updating the app
 
